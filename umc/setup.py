@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import config
 from .cmkapi import CheckmkAPI
-from .common import (HOME, PREP_DIR, bold, dim, expand, green, now, parse_weekdays,
+from .common import (HOME, PREP_DIR, SECRETS_DIR, bold, dim, expand, green, now, parse_weekdays,
                      red, run, sudo_write, vbase, weekdays_de, yellow)
 from .config import (api_url_default, norm_time, v_host, v_name, v_site, v_site_opt, v_time,
                      v_weekdays)
@@ -143,7 +143,7 @@ def test_api(cfg):
 def edit_customer(cfg, c=None):
     new = c is None
     c = config.new_customer() if new else c
-    others = {x["name"] for x in cfg["customers"] if x is not c}
+    others = config.all_names(cfg) - ({c["name"]} if not new else set())
     c["name"] = ask("Kundenname (eindeutig, z. B. kunde_a)", c["name"] or None,
                     validate=lambda s: v_name(s) or ("Name existiert bereits" if s in others else None))
     c["host"] = ask("IP/Hostname der Kunden-VM (vom Update-Server aus)", c["host"] or None, validate=v_host)
@@ -166,6 +166,38 @@ def edit_customer(cfg, c=None):
         c["enabled"] = True
         cfg["customers"].append(c)
     return c
+
+
+def edit_lab(cfg, t=None):
+    """Labor-System anlegen/bearbeiten. Es bekommt alles aus dem Test-Repo und dient dem Labortest."""
+    new = t is None
+    t = config.new_lab() if new else t
+    others = config.all_names(cfg) - ({t["name"]} if not new else set())
+    t["name"] = ask("Name des Labor-Systems (eindeutig, z. B. labor_ubuntu)", t["name"] or None,
+                    validate=lambda s: v_name(s) or ("Name existiert bereits" if s in others else None))
+    t["host"] = ask("IP/Hostname der Labor-VM (vom Update-Server aus)", t["host"] or None, validate=v_host)
+    t["site"] = ask("Checkmk-Site auf der VM (leer = nur OS-Tests)", t["site"] or "labor", required=False,
+                    validate=v_site_opt)
+    t["ssh_port"] = ask_int("SSH-Port", t["ssh_port"] or 22, 1, 65535)
+    t["jumphost"] = ask("Jumphost (leer = Standard aus SSH-Einstellungen)", t["jumphost"], required=False)
+    t["checkmk_host"] = ask("Hostname der VM IN Checkmk (fuer Downtime, leer = keine)", t["checkmk_host"],
+                            required=False)
+    old_url, t["api_url"] = t.get("api_url") or "", ""
+    if t["site"] and ask_yes("Nach dem Test zusaetzlich die REST-API der Labor-Site pruefen (Version)?",
+                             bool(old_url)):
+        t["api_url"] = ask("REST-API-Adresse", old_url or api_url_default(t["host"], t["site"]))
+        t["api_user"] = ask("API-Benutzer (Automationsbenutzer)", t.get("api_user") or "automation")
+        t["api_verify_tls"] = ask_yes("TLS-Zertifikat pruefen?", t.get("api_verify_tls", True)) \
+            if t["api_url"].startswith("https") else True
+        t["api_secret_file"] = t.get("api_secret_file") or str(SECRETS_DIR / f"labor-{t['name']}-secret")
+        if not Path(expand(t["api_secret_file"])).exists() or ask_yes("Secret neu eingeben?", False):
+            store_secret(t["api_secret_file"], "Automation-Secret (Eingabe unsichtbar)")
+    t["notes"] = ask("Notiz (optional)", t.get("notes", ""), required=False)
+    t["role"] = "labor"
+    if new:
+        t["enabled"] = True
+        cfg.setdefault("lab_systems", []).append(t)
+    return t
 
 
 def edit_schedule(cfg):

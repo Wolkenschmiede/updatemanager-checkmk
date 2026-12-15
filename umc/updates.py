@@ -80,14 +80,24 @@ class Updater:
     def master(self):
         return master_target(self.cfg)
 
+    def labs(self, only=None):
+        """Labor-Systeme (bekommen alles aus dem Test-Repo, nie im Wartungsfenster)."""
+        ls = [dict(t, role="labor") for t in self.cfg.get("lab_systems", [])]
+        if only:
+            return [t for t in ls if t["name"] in only]
+        return [t for t in ls if t.get("enabled", True)]
+
     def _master_selected(self, only):
         m = self.master()
         return bool(m.get("host")) and (not only or m["name"] in only)
 
-    def all_targets(self, only=None):
+    def all_targets(self, only=None, labs=True):
+        """Kunden, Master und (fuer Erfassen und Vorpruefung) die Labor-Systeme."""
         ts = self.customers(only)
         if self._master_selected(only):
             ts = ts + [self.master()]
+        if labs:
+            ts = ts + self.labs(only)
         return ts
 
     # ============================================================ Hilfen
@@ -925,6 +935,8 @@ class Updater:
             ok = self.os_update_all(include_master=s.get("include_master_os", True)) and ok
         if s.get("checkmk_update", True):
             if self._fresh_checkmk_check():
+                from .notify import announce_new
+                announce_new(self.cfg, self.log, self.repo, self.dry)
                 rel.auto_release()          # neu gefundene Versionen, die ohne Test freigegeben werden duerfen
             ok = self.checkmk_update_all() and ok
         if not self.dry:

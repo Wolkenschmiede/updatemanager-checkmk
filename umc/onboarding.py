@@ -17,6 +17,7 @@ def _targets(cfg):
     if cfg["master"].get("host"):
         out.append(("Master", config.master_target(cfg)))
     out += [("Kunde", c) for c in cfg["customers"] if c.get("enabled", True)]
+    out += [("Labor", dict(t, role="labor")) for t in cfg.get("lab_systems", []) if t.get("enabled", True)]
     return out
 
 
@@ -29,6 +30,8 @@ def _short(msg):
 
 
 def _fix_target(role, t):
+    if role == "Labor":
+        return f"Menü l → 1 → {t['name']} → 4"
     return "Menü 3 → 4" if role == "Master" else f"Menü 2 → {t['name']} → 4"
 
 

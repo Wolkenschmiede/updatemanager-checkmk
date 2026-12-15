@@ -5,7 +5,7 @@ import socket
 import urllib.error
 import urllib.request
 
-from .common import expand, load_state, now, update_state, window_info
+from .common import expand, load_state, now, update_state, vbase, vparse, window_info
 
 TITLES = {
     "maintenance": "Wartungslauf", "update-os": "OS-Update", "update-checkmk": "Checkmk-Update",
@@ -97,22 +97,6 @@ class Notifier:
         if not sent:
             self.log.warn(f"Teams-Benachrichtigung fehlgeschlagen: {err}")
 
-    def new_majors(self, majors):
-        """Einmalige Info, wenn eine neue Major-Version ins Repo geladen wurde."""
-        if not self.enabled or not majors:
-            return
-        known = set(load_state().get("notified_majors", []))
-        fresh = [m for m in majors if m not in known]
-        if not fresh:
-            return
-        auto = self.cfg["checkmk"].get("major_auto", True)
-        lines = [f"Neue Checkmk-Version im Repo: **{m}**" for m in fresh]
-        lines.append("Wird im nächsten Wartungsfenster eingespielt, sofern alle Regeln erfüllt sind."
-                     if auto else "Automatische Major-Updates sind ausgeschaltet – bitte manuell planen.")
-        sent, _ = self.send("Neue Checkmk-Major-Version verfügbar", "warn", lines)
-        if sent and not self.dry:
-            update_state(lambda s: s.update({"notified_majors": sorted(known | set(fresh))}))
-
 
 def signature_alarm(cfg, log, failures, dry_run=False):
     """Pakete ohne gueltige Herstellersignatur: im Zustand festhalten und sofort melden.
@@ -142,6 +126,182 @@ def signature_alarm(cfg, log, failures, dry_run=False):
                         [("Betroffen", f"{len(failures)} Datei(en)")])
     if not sent:
         log.warn(f"Teams-Benachrichtigung fehlgeschlagen: {err}")
+
+
+# ================================================================ Test-Repo: neue Staende, Erinnerungen
+def _production(cfg):
+    """Namen der Produktivsysteme (aktive Kunden und Master)."""
+    names = [c["name"] for c in cfg["customers"] if c.get("enabled", True)]
+    if cfg["master"].get("host"):
+        names.append(cfg["master"]["name"])
+    return names
+
+
+def cmk_audience(cfg, entry, inv=None):
+    """(bekommt es, fehlt fuer) – welche Sites eine neue Checkmk-Version betrifft."""
+    inv = inv if inv is not None else load_state().get("inventory", {})
+    systems = [c for c in cfg["customers"] if c.get("enabled", True) and c.get("site")]
+    if cfg["master"].get("host") and cfg["master"].get("site"):
+        systems.append(cfg["master"])
+    ver, ed = entry["version"], entry["edition"]
+    gets, missing = [], []
+    for t in systems:
+        i = inv.get(t["name"]) or {}
+        sv = vbase(i.get("checkmk") or "")
+        if not sv or i.get("edition") != ed or vparse(sv) >= vparse(ver):
+            continue
+        if i.get("profile") not in (entry.get("files") or {}):
+            missing.append(f"{t['name']} ({i.get('label') or '?'})")
+            continue
+        if vparse(sv)[:3] == vparse(ver)[:3] or entry.get("major"):
+            gets.append(t["name"])
+    return gets, missing
+
+
+def announce_new(cfg, log, repo, dry_run=False):
+    """Neue Checkmk-Versionen und OS-Staende im Test-Repo sofort melden (notify.new_versions)."""
+    if not (repo.new_checkmk or repo.new_os) or not cfg["notify"].get("new_versions", True):
+        return False
+    nt = Notifier(cfg, log, dry_run)
+    if not nt.enabled:
+        return False
+    from .labtest import next_step
+    from .release import Releases, data, fmt_snapshot, summary_text
+    d, inv, rel = data(), load_state().get("inventory", {}), Releases(repo)
+    lt = cfg.get("labtest", {})
+    prod = set(_production(cfg))
+    lines, major, cmk = [], False, False
+    for ed, ver in sorted(set(repo.new_checkmk), key=lambda x: vparse(x[1]) or (0,)):
+        e = d["checkmk"].get(f"{ed}:{ver}")
+        if not e:
+            continue
+        cmk = True
+        gets, missing = cmk_audience(cfg, e, inv)
+        major = major or bool(e.get("major"))
+        lines.append(f"🆕 **Checkmk {ver}** ({ed}, {'**neue Major-Version**' if e.get('major') else 'Patch'}) – "
+                     f"betrifft: {', '.join(gets) or 'kein System'}")
+        if missing:
+            lines.append(f"    nicht verfügbar für: {', '.join(missing)} – dort ist zuerst ein OS-Upgrade nötig")
+        auto = lt.get("auto", True) and lt.get("checkmk", True) and rel.lab_checkmk_possible() and \
+            (lt.get("major", True) or not e.get("major"))
+        lines.append("    " + ("Labortest startet automatisch. " if auto else "")
+                     + next_step(cfg, "checkmk", e, rel.lab_checkmk_possible()))
+    if cmk:
+        lines.append("Änderungen (Werks): https://checkmk.com/werks")
+    for pid, snap in repo.new_os:
+        p = repo.profile(pid) or {}
+        e = d["os"].get(pid, {}).get(snap)
+        if not e:
+            continue
+        users = sorted(n for n, i in inv.items() if i.get("profile") == pid and n in prod)
+        lines.append(f"🆕 **{p.get('label', pid)}** – Stand {fmt_snapshot(snap)}: "
+                     f"{summary_text(e) or 'erster Stand'} – betrifft {len(users)} System(e)"
+                     + (f" ({', '.join(users[:8])}{' …' if len(users) > 8 else ''})" if users else ""))
+        pk = (e.get("summary") or {}).get("packages") or []
+        if pk:
+            lines.append("    " + ", ".join(pk[:6]) + (" …" if len(pk) > 6 else ""))
+        auto = lt.get("auto", True) and lt.get("os", True) and rel.has_lab(pid)
+        lines.append("    " + ("Labortest startet automatisch. " if auto else "")
+                     + next_step(cfg, pid, e, rel.has_lab(pid)))
+    if not lines:
+        return False
+    sent, err = nt.send("Neu im Test-Repo", "warn" if major else "ok", lines)
+    if not sent:
+        log.warn(f"Teams-Benachrichtigung fehlgeschlagen: {err}")
+    return sent
+
+
+def remind_waiting(cfg, log, repo, dry_run=False):
+    """Erinnerung, wenn eine Freigabe laenger als notify.remind_days auf eine Handlung wartet
+    (Test fehlgeschlagen, manuelle Freigabe offen, Labortest steht aus). Je Stand hoechstens alle
+    remind_days Tage. Liefert die Liste der Texte."""
+    days = int(cfg["notify"].get("remind_days") or 0)
+    if days <= 0:
+        return []
+    from .labtest import effective_mode, next_step
+    from .release import STATUS, Releases, _update, age_days, data
+    rel, d = Releases(repo), data()
+    todo = []
+    for k, e in d["checkmk"].items():
+        if e["edition"] == cfg["checkmk"]["edition"] and e.get("in_test", True):
+            todo.append(("checkmk", k, e, rel.lab_checkmk_possible(), f"Checkmk {e['version']}"))
+    from .keys import TEST
+    for pid, lst in d["os"].items():
+        p = repo.profile(pid)
+        cur = repo.current_snapshot(p, TEST) if p else None
+        if cur in lst:
+            todo.append((pid, cur, lst[cur], rel.has_lab(pid), f"{(p or {}).get('label', pid)} – Stand {cur}"))
+    items = []
+    for stream, key, e, has_lab, label in todo:
+        st = e.get("status")
+        if st not in ("neu", "test_ok", "test_fehler"):
+            continue
+        since = (e.get("test") or {}).get("time") if st != "neu" else e.get("found")
+        if age_days(since) < days or (e.get("reminded") and age_days(e["reminded"]) < days):
+            continue
+        mode = effective_mode(cfg, stream, e, has_lab)
+        if st != "test_fehler" and (mode == "ungetestet" or (mode == "nach_test" and st == "test_ok")):
+            continue                       # wird planmaessig automatisch freigegeben
+        items.append((stream, key, f"{label}: {STATUS[st]} seit {int(age_days(since))} Tagen – "
+                                   + next_step(cfg, stream, e, has_lab)))
+    if not items:
+        return []
+    nt = Notifier(cfg, log, dry_run)
+    sent = False
+    if nt.enabled:
+        sent, err = nt.send("Freigaben warten", "warn", [f"⏳ {t}" for _, _, t in items])
+        if not sent:
+            log.warn(f"Teams-Benachrichtigung fehlgeschlagen: {err}")
+    for _, _, t in items:
+        log.warn(f"Wartet: {t}")
+    if sent and not dry_run:
+        stamp_ = now().isoformat(timespec="seconds")
+
+        def fn(dd):
+            for stream, key, _ in items:
+                x = dd["checkmk"].get(key) if stream == "checkmk" else dd["os"].get(stream, {}).get(key)
+                if x:
+                    x["reminded"] = stamp_
+        _update(fn)
+    return [t for _, _, t in items]
+
+
+def os_major_check(cfg, log, dry_run=False):
+    """Neue OS-Major-Version fuer Kunden/Master? Kein Upgrade – nur festhalten und einmal je System melden."""
+    from .osprofiles import newer_os_major
+    inv = load_state().get("inventory", {})
+    found = {}
+    for n in _production(cfg):
+        i = inv.get(n) or {}
+        new = newer_os_major(i.get("os_id"), i.get("os_version"), cfg["notify"].get("os_latest"))
+        if new:
+            found[n] = {"label": i.get("label") or i.get("os_id"), "os_id": i.get("os_id"),
+                        "current": i.get("os_version"), "latest": new}
+    if dry_run:
+        return found
+    old = load_state().get("os_majors_notified", {})
+    fresh = [n for n, f in found.items() if old.get(n) != f["latest"]]
+    sent = False
+    nt = Notifier(cfg, log, dry_run)
+    if fresh and cfg["notify"].get("os_major", True) and nt.enabled:
+        lines = [f"{'🆕 ' if n in fresh else ''}**{n}**: {f['label']} → {f['os_id']} {f['latest']}"
+                 for n, f in sorted(found.items())]
+        lines.append("Es wird **kein** Upgrade eingespielt. Vor einem Upgrade prüfen, ob Checkmk die neue Version "
+                     "unterstützt (Pakete im Repo?). Nach dem Upgrade erkennt der Update-Manager das neue "
+                     "Betriebssystem beim nächsten Repo-Sync automatisch.")
+        sent, err = nt.send("Neue OS-Major-Version verfügbar", "warn", lines,
+                            [("Systeme", str(len(found)))])
+        if not sent:
+            log.warn(f"Teams-Benachrichtigung fehlgeschlagen: {err}")
+    for n in fresh:
+        log.info(f"{n}: neue OS-Major-Version verfuegbar ({found[n]['label']} -> {found[n]['latest']})")
+
+    def save(s):
+        s["os_majors"] = {"time": now().isoformat(timespec="seconds"), "systems": found}
+        if sent or not (cfg["notify"].get("os_major", True) and nt.enabled):
+            s["os_majors_notified"] = {n: f["latest"] for n, f in found.items()}
+    update_state(save)
+    return found
 
 
 # ================================================================ Checkmk Local Check
@@ -215,6 +375,16 @@ def localcheck_lines(cfg):
                         f"{last.get('file')}: {last.get('reason')}", f"rejected={len(recent)}"))
     else:
         out.append(_svc(0, "Updatemanager Signaturen", "Keine Ablehnungen in den letzten 7 Tagen", "rejected=0"))
+    # --- Freigaben (Test-Repo -> Freigabe-Repo)
+    out.append(_releases_service(cfg, st))
+    # --- neue OS-Major-Versionen (nur Info)
+    om = (st.get("os_majors") or {}).get("systems") or {}
+    if om:
+        out.append(_svc(0, "Updatemanager OS-Versionen", f"Neue OS-Major-Version verfuegbar fuer {len(om)} System(e): "
+                        + ", ".join(f"{n} ({f['current']} -> {f['latest']})" for n, f in sorted(om.items()))
+                        + " – kein automatisches Upgrade", f"os_major={len(om)}"))
+    else:
+        out.append(_svc(0, "Updatemanager OS-Versionen", "Alle Systeme auf der neuesten OS-Major-Version", "os_major=0"))
     # --- Wartungsfenster (Info)
     try:
         inside, _ = window_info(cfg["schedule"])
@@ -224,3 +394,32 @@ def localcheck_lines(cfg):
     except Exception:
         pass
     return out
+
+
+def _releases_service(cfg, st):
+    """WARN bei fehlgeschlagenem Labortest oder wenn eine Freigabe laenger als remind_days wartet."""
+    d = st.get("freigaben") or {}
+    days = int(cfg["notify"].get("remind_days") or 0) or 7
+    entries = [(f"Checkmk {e['version']}", e) for e in (d.get("checkmk") or {}).values()
+               if e.get("edition") == cfg["checkmk"]["edition"] and e.get("in_test", True)]
+    for pid, lst in (d.get("os") or {}).items():
+        if lst:
+            newest = max(lst, key=lambda s_: s_)
+            entries.append((f"{pid} {newest}", lst[newest]))
+    fail = [n for n, e in entries if e.get("status") == "test_fehler"]
+    wait = []
+    for n, e in entries:
+        if e.get("status") in ("neu", "test_ok"):
+            since = (e.get("test") or {}).get("time") or e.get("found")
+            age = _age_h(since)
+            if age is not None and age > days * 24:
+                wait.append(f"{n} ({age / 24:.0f} Tage)")
+    n_new = sum(1 for _, e in entries if e.get("status") == "neu")
+    n_ok = sum(1 for _, e in entries if e.get("status") == "test_ok")
+    perf = f"neu={n_new}|test_ok={n_ok}|test_fehler={len(fail)}|wartet={len(wait)}"
+    txt = f"Test-Repo: {n_new} neu, {n_ok} Test bestanden, {len(fail)} Test fehlgeschlagen"
+    if fail:
+        return _svc(1, "Updatemanager Freigaben", f"{txt} – Labortest FEHLGESCHLAGEN: {', '.join(fail)}", perf)
+    if wait:
+        return _svc(1, "Updatemanager Freigaben", f"{txt} – wartet laenger als {days} Tage: {', '.join(wait)}", perf)
+    return _svc(0, "Updatemanager Freigaben", txt, perf)

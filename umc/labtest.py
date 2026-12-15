@@ -1,0 +1,455 @@
+"""Labortest: neue Checkmk-Versionen und OS-Staende aus dem Test-Repo auf den Labor-Systemen pruefen.
+
+Labor-Systeme sind VMs wie die Kunden (Menue l -> 1). Sie bekommen alles aus dem Test-Repo und werden nie im
+Wartungsfenster aktualisiert, sondern nur hier.
+
+Checkmk-Version V
+  1. Labor-Systeme mit Site, fuer deren Betriebssystem V im Test-Repo liegt
+  2. Ausgangsstand herstellen = Produktivstand (neueste freigegebene Version des Zweigs bzw. Version des
+     Masters): neuere Labor-Site zuruecksetzen (Backup -> omd restore), aeltere erst auf den Produktivstand
+     bringen. Vom Produktivstand bleibt ein Basis-Backup im Labor (~/updatemanager-backups/basis/).
+  3. Update genau wie im Wartungsfenster (Backup, Paket aus dem Test-Repo mit Signaturpruefung, omd update,
+     Rollback bei Fehler)
+  4. Zusatzpruefungen: alle Dienste der Site laufen, Version stimmt, Weboberflaeche antwortet,
+     optional REST-API der Labor-Site
+OS-Stand S
+  1. Labor-Systeme mit diesem Betriebssystem
+  2. S im Test-Repo veroeffentlichen, falls es nicht der aktuelle Stand ist (danach zurueck)
+  3. OS-Update genau wie im Wartungsfenster (mit Neustart), danach: keine offenen Updates, Site laeuft,
+     Weboberflaeche antwortet
+Ergebnis: release.set_test -> 'test_ok' / 'test_fehler'; konnte nicht getestet werden (Labor nicht erreichbar,
+Ruecksetzen unmoeglich), bleibt der Status unveraendert ('test_abgebrochen' in der Historie).
+"""
+import datetime as _dt
+import re
+
+from .common import load_state, now, stamp, vbase, vparse
+from .config import release_policy
+from .keys import TEST
+from .release import (MODES, STATUS, Releases, _branch, age_days, baseline, cmk_key, data, production_versions,
+                      register_os)
+
+WEB_OK = ("200", "301", "302", "303", "401")
+BASIS_DIR = "~/updatemanager-backups/basis"
+STALE_H = 12        # 'im Labortest' laenger als so viele Stunden = unterbrochen
+
+
+def effective_mode(cfg, stream, entry, has_lab=True):
+    """Freigabe-Regel, die fuer diesen Stand tatsaechlich gilt (ohne Labor, Major-Versionen)."""
+    pol = release_policy(cfg, stream)
+    mode = pol["mode"]
+    if mode == "nach_test" and not has_lab:
+        mode = pol.get("ohne_labor", "manuell")
+    if stream == "checkmk" and entry.get("major") and cfg["release"].get("major_manual", True):
+        mode = "manuell"
+    return mode
+
+
+def next_step(cfg, stream, entry, has_lab=True):
+    """Was als Naechstes passiert (fuer Meldungen und Uebersicht)."""
+    st = entry.get("status")
+    if st == "freigegeben":
+        return "Freigegeben."
+    if st == "test_fehler":
+        return ("Wird nicht automatisch freigegeben. Ursache im Log pruefen, dann erneut testen (Menue l -> 2) "
+                "oder bewusst ohne Test freigeben (Menue f).")
+    pol = release_policy(cfg, stream)
+    mode = effective_mode(cfg, stream, entry, has_lab)
+    what = f"checkmk {entry['version']}" if stream == "checkmk" else f"os {stream} {entry.get('snapshot', '')}"
+    if mode == "manuell":
+        return f"Freigabe von Hand: Menue f, Weboberflaeche oder 'updatemanager-checkmk release {what}'."
+    if mode == "nach_test" and st != "test_ok":
+        return f"Automatische Freigabe nach bestandenem Labortest (+ {pol.get('wait_days', 0)} Tag(e) Wartezeit)."
+    ref = (entry.get("test") or {}).get("time") if mode == "nach_test" else entry.get("found")
+    try:
+        due = _dt.datetime.fromisoformat(ref) + _dt.timedelta(days=float(pol.get("wait_days", 0)))
+    except (TypeError, ValueError):
+        due = now()
+    if due <= now():
+        return "Automatische Freigabe beim naechsten Repo-Sync bzw. Wartungslauf."
+    return f"Automatische Freigabe ab {due:%d.%m.%Y %H:%M} ({MODES[mode]}, Wartezeit {pol.get('wait_days', 0)} Tag(e))."
+
+
+class LabTest:
+    def __init__(self, upd):
+        self.upd, self.cfg, self.log = upd, upd.cfg, upd.log
+        self.remote, self.repo, self.dry = upd.remote, upd.repo, upd.dry
+        self.rel = Releases(self.repo)
+        self.lt = self.cfg["labtest"]
+        self.done = []          # [(titel, ok|None)] fuer Zusammenfassung
+
+    # ============================================================ Auswahl
+    def _labs(self, pid=None, need_site=False):
+        """[(system, info)] der erreichbaren Labor-Systeme (optional nur mit Betriebssystem pid) und
+        Liste der nicht erreichbaren."""
+        res, down = [], []
+        for t in self.upd.labs():
+            if need_site and not t.get("site"):
+                continue
+            info = self.upd.detect(t)
+            if not info:
+                down.append(t["name"])
+                continue
+            if pid and info.get("profile") != pid:
+                continue
+            res.append((t, info))
+        return res, down
+
+    def recover_stale(self):
+        """Tests, die beim Absturz/Abbruch auf 'im Labortest' haengen geblieben sind, freigeben."""
+        d = data()
+        items = [("checkmk", k, e) for k, e in d["checkmk"].items()] + \
+            [(pid, s, e) for pid, lst in d["os"].items() for s, e in lst.items()]
+        for stream, key, e in items:
+            if e.get("status") != "im_test":
+                continue
+            started = next((h["time"] for h in reversed(e.get("history", [])) if h.get("event") == "im_test"), None)
+            if age_days(started) * 24 > STALE_H:
+                self.rel.set_test(stream, key, False, aborted=True, by="automatisch",
+                                  comment="Labortest wurde unterbrochen (kein Ergebnis)")
+
+    # ============================================================ Checkmk
+    def checkmk(self, ver, edition=None, reset=None, notify=True):
+        """Checkmk-Version im Labor testen. True = bestanden, False = fehlgeschlagen, None = nicht getestet."""
+        ed = edition or self.cfg["checkmk"]["edition"]
+        reset = self.lt.get("reset", True) if reset is None else reset
+        key = cmk_key(ed, ver)
+        e = data()["checkmk"].get(key)
+        title = f"Checkmk {ver}"
+        if not e or e.get("status") == "geloescht":
+            self.log.err(f"Labortest: Checkmk {ver} ({ed}) ist nicht im Test-Repo")
+            return None
+        self.log.step(f"Labortest Checkmk {ver} ({ed})")
+        labs, down = self._labs(need_site=True)
+        fit = [(t, i) for t, i in labs if i.get("profile") in e.get("files", {})]
+        for t, i in labs:
+            if (t, i) not in fit:
+                self.log.info(f"  {t['name']}: {i.get('label')} – kein Paket fuer dieses Betriebssystem, uebersprungen")
+        if not fit:
+            why = "kein passendes Labor-System mit Site" + (f" (nicht erreichbar: {', '.join(down)})" if down else "")
+            self.log.warn(f"Labortest {title}: {why}")
+            if down:
+                self._abort("checkmk", key, e, title, why, notify)
+            return None
+        names = ", ".join(t["name"] for t, _ in fit)
+        self.rel.set_test("checkmk", key, False, running=True, comment=f"Labortest auf {names}")
+        base = baseline(self.cfg, ed, ver)
+        self.log.info(f"  Produktivstand (Ausgangsstand): {base or 'unbekannt – Test ab dem Stand des Labors'}")
+        rows = []
+        for t, info in fit:
+            st, msg = self.upd._safe(self._checkmk_one, t, info, ed, ver, base, reset)
+            rows.append({"name": t["name"], "ok": st, "msg": msg})
+            (self.log.ok if st is True else self.log.err if st is False else self.log.warn)(f"  {t['name']}: {msg}")
+        return self._finish("checkmk", key, title, rows, down, notify)
+
+    def _checkmk_one(self, t, info, ed, ver, base, reset):
+        name = t["name"]
+        cur = vbase(info.get("checkmk") or "")
+        if not cur:
+            return None, f"Site {t['site']} nicht gefunden"
+        if info.get("edition") != ed:
+            return None, f"Edition der Labor-Site ist {info.get('edition')}, eingestellt ist {ed}"
+        prof = self.cfg["os_profiles"].get(info.get("profile"))
+        steps = []
+        # ---- 1. Ausgangsstand herstellen
+        if base and vparse(cur) > vparse(base) and (reset or vparse(cur) >= vparse(ver)):
+            if not reset:
+                return None, f"Labor steht auf {cur} – Ruecksetzen ist ausgeschaltet, kein Update auf {ver} zu testen"
+            self.log.step(f"Labor {name}: auf Produktivstand {base} zuruecksetzen")
+            from .lab import Lab
+            r = Lab(self.upd).checkmk_back(t, base)
+            if r[0] is not True:
+                return None, f"Ruecksetzen auf {base} nicht moeglich: {r[1]}"
+            cur = base
+            steps.append(f"auf {base} zurueckgesetzt")
+        elif base and vparse(cur) < vparse(base) and prof and base in self.repo.repo_versions(prof, TEST):
+            self.log.step(f"Labor {name}: erst auf den Produktivstand {base} bringen")
+            r = self.upd.checkmk_update_site(t, base, allow_major=True)
+            if r[0] is not True:
+                return None, f"Ausgangsstand {base} nicht herstellbar: {r[1]}"
+            cur = base
+            steps.append(f"auf Produktivstand {base} gebracht")
+        if vparse(cur) >= vparse(ver):
+            return None, (f"Labor steht schon auf {cur} – kein Update auf {ver} zu testen "
+                          f"(kein Produktivstand zum Zuruecksetzen bekannt)")
+        if base and cur == base:
+            self._basis_backup(t, cur, ed)
+        # ---- 2. Update wie im Wartungsfenster
+        self.log.step(f"Labortest {name}: Checkmk {cur} -> {ver}")
+        st, msg = self.upd.checkmk_update_site(t, ver, allow_major=True)
+        if st is not True:
+            return False, "; ".join(steps + [f"Update {cur} -> {ver} fehlgeschlagen: {msg}"])
+        steps.append(f"Update {cur} -> {ver} OK")
+        # ---- 3. Zusatzpruefungen
+        ok, checks = self._site_checks(t, ver)
+        return (True if ok else False), "; ".join(steps + checks)
+
+    def _basis_backup(self, t, ver, ed):
+        """Einmal je Produktivstand ein Backup im Labor behalten (zum Zuruecksetzen, auch ueber Zweige)."""
+        site = t["site"]
+        rc, out = self.remote.out(t, f"ls -1 {BASIS_DIR}/{site}_*.tar.gz 2>/dev/null; true")
+        files = out.split() if rc == 0 else []
+        if not any(re.search(rf"/{re.escape(site)}_{re.escape(ver)}_\d{{8}}-\d{{6}}\.tar\.gz$", f) for f in files):
+            self.log.info(f"{t['name']}: Basis-Backup des Produktivstands {ver} anlegen")
+            self.remote.run(t, f"mkdir -p {BASIS_DIR} && sudo omd backup -N {site} - > "
+                               f"{BASIS_DIR}/{site}_{ver}_{stamp()}.tar.gz", timeout=3600)
+        keep = production_versions(self.cfg, ed) | {ver}
+        old = [f for f in files if (m := re.search(rf"/{re.escape(site)}_(\d+\.\d+\.\d+(?:p\d+)?)_", f))
+               and m.group(1) not in keep]
+        if old:
+            self.remote.run(t, "rm -f " + " ".join(old), quiet=True)
+
+    # ============================================================ OS
+    def os(self, pid, snap=None, reset=False, notify=True):
+        """OS-Stand im Labor testen. True = bestanden, False = fehlgeschlagen, None = nicht getestet."""
+        p = self.repo.profile(pid)
+        if not p:
+            self.log.err(f"Labortest: unbekanntes Betriebssystem-Profil {pid}")
+            return None
+        cur_test = self.repo.current_snapshot(p, TEST)
+        snap = snap or cur_test
+        if not snap or snap not in self.repo.snapshots(p, TEST):
+            self.log.err(f"Labortest: {pid} hat keinen Stand {snap or ''} im Test-Repo")
+            return None
+        e = data()["os"].get(pid, {}).get(snap)
+        if not e:
+            register_os(self.repo, pid, snap)
+            e = data()["os"].get(pid, {}).get(snap) or {"status": "neu", "snapshot": snap}
+        title = f"{p.get('label', pid)} – Stand {snap}"
+        self.log.step(f"Labortest {title}")
+        labs, down = self._labs(pid=pid)
+        if not labs:
+            why = f"kein Labor-System mit {p.get('label', pid)}" + (f" (nicht erreichbar: {', '.join(down)})"
+                                                                     if down else "")
+            self.log.warn(f"Labortest {title}: {why}")
+            if down:
+                self._abort(pid, snap, e, title, why, notify)
+            return None
+        self.rel.set_test(pid, snap, False, running=True,
+                          comment="Labortest auf " + ", ".join(t["name"] for t, _ in labs))
+        switched = snap != cur_test
+        rows = []
+        try:
+            if switched:
+                self.log.info(f"{pid}: Stand {snap} fuer den Test im Test-Repo veroeffentlichen")
+                if not self.repo.publish_os(p, snap, TEST):
+                    rows = [{"name": t["name"], "ok": None, "msg": "Stand nicht veroeffentlichbar"} for t, _ in labs]
+                    return self._finish(pid, snap, title, rows, down, notify)
+            for t, info in labs:
+                st, msg = self.upd._safe(self._os_one, t, info, reset)
+                rows.append({"name": t["name"], "ok": st, "msg": msg})
+                (self.log.ok if st is True else self.log.err if st is False else self.log.warn)(f"  {t['name']}: {msg}")
+        finally:
+            if switched and cur_test:
+                self.repo.publish_os(p, cur_test, TEST)
+        return self._finish(pid, snap, title, rows, down, notify)
+
+    def _os_one(self, t, info, reset):
+        steps = []
+        if reset:
+            from .lab import Lab
+            r = Lab(self.upd).os_back(t)
+            steps.append(r[1])
+        st, msg = self.upd.os_update_host(t)
+        if st is not True:
+            return False, "; ".join(steps + [f"OS-Update fehlgeschlagen: {msg}"])
+        steps.append(f"OS-Update OK ({msg})")
+        if self.dry:
+            return True, "; ".join(steps + ["[DRY-RUN] Zusatzpruefungen uebersprungen"])
+        ok = True
+        after = self.upd.detect(t, pending=True)
+        if not after:
+            return False, "; ".join(steps + ["nach dem Update nicht mehr erreichbar"])
+        if after.get("pending"):
+            ok = False
+            steps.append(f"{after['pending']} Updates sind danach noch offen")
+        elif after.get("pending") == 0:
+            steps.append("keine offenen Updates")
+        if t.get("site"):
+            good, checks = self._site_checks(t, None)
+            ok = ok and good
+            steps += checks
+        return ok, "; ".join(steps)
+
+    # ============================================================ Pruefungen
+    def _site_checks(self, t, ver):
+        if self.dry:
+            return True, ["[DRY-RUN] Zusatzpruefungen uebersprungen"]
+        site, ok, res = t["site"], True, []
+        rc, out = self.remote.out(t, f"sudo omd status -b {site}", timeout=120)
+        if rc == 0:
+            res.append("alle Dienste der Site laufen")
+        else:
+            ok = False
+            bad = [ln.split()[0] for ln in out.splitlines()
+                   if len(ln.split()) == 2 and ln.split()[0] != "OVERALL" and ln.split()[1] != "0"]
+            res.append("Dienste laufen nicht: " + (", ".join(bad) or f"omd status rc {rc}"))
+        if ver:
+            v = vbase(self.upd.site_version(t) or "")
+            if v != ver:
+                ok = False
+                res.append(f"Site-Version {v or '?'} statt {ver}")
+        if self.lt.get("web_check", True):
+            code = self._web(t)
+            if code in WEB_OK:
+                res.append(f"Weboberflaeche antwortet (HTTP {code})")
+            else:
+                ok = False
+                res.append(f"Weboberflaeche antwortet nicht (HTTP {code})")
+        if t.get("api_url"):
+            from .cmkapi import CheckmkAPI
+            v2, err = CheckmkAPI(t, self.log, self.dry).version()
+            if err or (ver and vbase(v2 or "") != ver):
+                ok = False
+                res.append(f"REST-API: {err or 'Version ' + str(v2)}")
+            else:
+                res.append(f"REST-API antwortet ({v2})")
+        return ok, res
+
+    def _web(self, t):
+        """HTTP-Status der Anmeldeseite der Site, abgefragt auf dem Labor-System selbst (Port 80, sonst HTTPS)."""
+        path = f"/{t['site']}/check_mk/login.py"
+        cmd = ("code=$( (exec 3<>/dev/tcp/127.0.0.1/80 && "
+               f"printf 'GET {path} HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -1 <&3) 2>/dev/null "
+               "| awk '{print $2}'); "
+               "if [ -z \"$code\" ] && command -v curl >/dev/null 2>&1; then "
+               f"code=$(curl -sk -o /dev/null -w '%{{http_code}}' https://127.0.0.1{path}); fi; "
+               "echo \"${code:-000}\"")
+        rc, out = self.remote.out(t, cmd, timeout=60)
+        return (out.split() or ["000"])[-1].strip()
+
+    # ============================================================ Ergebnis
+    def _finish(self, stream, key, title, rows, down, notify):
+        if down:
+            rows = rows + [{"name": n, "ok": None, "msg": "nicht erreichbar"} for n in down]
+        oks = [r["ok"] for r in rows]
+        summary = " | ".join(f"{r['name']}: {r['msg']}" for r in rows)
+        if False in oks:
+            verdict = False
+        elif True in oks:
+            verdict = True
+        else:
+            verdict = None
+        e = (data()["checkmk"].get(key) if stream == "checkmk" else data()["os"].get(stream, {}).get(key)) or {}
+        if verdict is None:
+            self._abort(stream, key, e, title, summary, notify)
+            self.done.append((title, None))
+            return None
+        self.rel.set_test(stream, key, verdict, by="labortest", comment=summary, log_path=self.log.path,
+                          systems=rows)
+        self.done.append((title, verdict))
+        if notify:
+            self._notify(stream, key, title, verdict, rows)
+        return verdict
+
+    def _abort(self, stream, key, e, title, reason, notify):
+        last = (e.get("abort") or {}).get("reason")
+        self.rel.set_test(stream, key, False, aborted=True, by="labortest", comment=reason)
+        if notify and last != reason:
+            self._send(f"Labortest nicht möglich: {title}", "warn",
+                       [reason, "Der Stand bleibt im Test-Repo; der Labortest wird beim nächsten Repo-Sync "
+                                "erneut versucht (oder Menü l → 2)."])
+
+    def _notify(self, stream, key, title, ok, rows):
+        if not self.cfg["notify"].get("test_results", True):
+            return
+        e = (data()["checkmk"].get(key) if stream == "checkmk" else data()["os"].get(stream, {}).get(key)) or {}
+        has_lab = self.rel.lab_checkmk_possible() if stream == "checkmk" else self.rel.has_lab(stream)
+        lines = [f"{'✅' if r['ok'] is True else '❌' if r['ok'] is False else '➖'} **{r['name']}**: {r['msg']}"
+                 for r in rows]
+        lines.append("Nächster Schritt: " + next_step(self.cfg, stream, e, has_lab))
+        if self.log.path:
+            lines.append(f"Log: {self.log.path}")
+        self._send(f"Labortest {'bestanden' if ok else 'FEHLGESCHLAGEN'}: {title}", "ok" if ok else "error", lines)
+
+    def _send(self, title, level, lines):
+        from .notify import Notifier
+        try:
+            nt = Notifier(self.cfg, self.log, self.dry)
+            if nt.enabled:
+                sent, err = nt.send(title, level, lines)
+                if not sent:
+                    self.log.warn(f"Teams-Benachrichtigung fehlgeschlagen: {err}")
+        except Exception as ex:
+            self.log.warn(f"Teams-Benachrichtigung fehlgeschlagen: {ex}")
+
+    # ============================================================ automatisch / alles Offene
+    def candidates(self):
+        """Was ein Labortest jetzt pruefen wuerde: [('os', pid, stand)] und [('checkmk', edition, version)]."""
+        res = []
+        d = data()
+        if self.lt.get("os", True):
+            for pid, lst in sorted(d["os"].items()):
+                p = self.repo.profile(pid)
+                if not p or not self.rel.has_lab(pid):
+                    continue
+                cur = self.repo.current_snapshot(p, TEST)
+                e = lst.get(cur)
+                if e and e.get("status") == "neu" and not e.get("test"):
+                    res.append(("os", pid, cur))
+        if self.lt.get("checkmk", True) and self.rel.lab_checkmk_possible():
+            ed = self.cfg["checkmk"]["edition"]
+            newest = {}
+            for e in d["checkmk"].values():
+                if e["edition"] != ed or e.get("status") != "neu" or e.get("test") or not e.get("in_test", True):
+                    continue
+                if e.get("major") and not self.lt.get("major", True):
+                    continue
+                b = _branch(e["version"])
+                if b and (b not in newest or vparse(e["version"]) > vparse(newest[b])):
+                    newest[b] = e["version"]
+            res += [("checkmk", ed, v) for v in sorted(newest.values(), key=vparse)]
+        return res
+
+    def run_open(self, notify=True):
+        """Alle offenen Staende testen (OS zuerst – wie im Wartungsfenster). Liefert False bei einem
+        fehlgeschlagenen Test, sonst True."""
+        self.recover_stale()
+        todo = self.candidates()
+        if not todo:
+            self.log.info("Labortest: nichts Neues zu testen")
+            return True
+        ok = True
+        for kind, a, b in todo:
+            r = self.os(a, b, notify=notify) if kind == "os" else self.checkmk(b, a, notify=notify)
+            ok = ok and r is not False
+        self.upd.summary("Labortest", {t: (st, STATUS["test_ok"] if st else STATUS["test_fehler"] if st is False
+                                           else "nicht getestet") for t, st in self.done})
+        return ok
+
+    def auto(self):
+        """Nach dem Repo-Sync (Einstellung labtest.auto)."""
+        if not self.lt.get("auto", True):
+            return True
+        if not self.upd.labs():
+            return True
+        return self.run_open()
+
+
+def overview(cfg):
+    """Labor-Systeme mit letztem Stand (fuer Menue und Weboberflaeche)."""
+    inv = load_state().get("inventory", {})
+    hosts = load_state().get("hosts", {})
+    res = []
+    for t in cfg.get("lab_systems", []):
+        i = inv.get(t["name"]) or {}
+        res.append({"name": t["name"], "host": t["host"], "site": t.get("site", ""),
+                    "enabled": t.get("enabled", True), "label": i.get("label", ""), "profile": i.get("profile", ""),
+                    "checkmk": vbase(i.get("checkmk") or ""), "last": hosts.get(t["name"], {})})
+    return res
+
+
+def last_tests(limit=10):
+    """Letzte Labortests (neueste zuerst) aus den Freigabe-Daten."""
+    d = data()
+    rows = []
+    for e in d["checkmk"].values():
+        if e.get("test"):
+            rows.append({"what": f"Checkmk {e['version']}", **e["test"]})
+    for pid, lst in d["os"].items():
+        for s, e in lst.items():
+            if e.get("test"):
+                rows.append({"what": f"{pid} {s}", **e["test"]})
+    rows.sort(key=lambda r: r.get("time", ""), reverse=True)
+    return rows[:limit]
+

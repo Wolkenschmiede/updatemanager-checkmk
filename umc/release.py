@@ -99,6 +99,31 @@ def test_removed(pid):
     return {(e["edition"], e["version"]) for e in data()["checkmk"].values() if e.get("in_test") is False}
 
 
+def production_versions(cfg, edition):
+    """Produktivstand: je Zweig die neueste freigegebene Version (und die Version des Masters).
+    Bleibt auch im Test-Repo, damit das Labor vor einem Test darauf zurueckgesetzt werden kann."""
+    best = {}
+    for e in data()["checkmk"].values():
+        if e["edition"] == edition and e.get("status") == "freigegeben":
+            b = _branch(e["version"])
+            if b and (b not in best or vparse(e["version"]) > vparse(best[b])):
+                best[b] = e["version"]
+    res = set(best.values())
+    mv = _master_version(cfg)
+    if mv:
+        res.add(mv)
+    return res
+
+
+def baseline(cfg, edition, ver):
+    """Ausgangsstand fuer den Labortest von 'ver': der Produktivstand desselben Zweigs (sonst des
+    vorherigen Zweigs bei einer Major-Version), der aelter als 'ver' ist – oder None."""
+    pool = [v for v in production_versions(cfg, edition) if vparse(v) and vparse(v) < vparse(ver)]
+    same = [v for v in pool if _branch(v) == _branch(ver)]
+    pool = same or pool
+    return max(pool, key=vparse) if pool else None
+
+
 def _master_version(cfg):
     inv = load_state().get("inventory", {})
     return vbase((inv.get(cfg["master"].get("name")) or {}).get("checkmk") or "")
@@ -143,7 +168,7 @@ def register_checkmk(repo, edition, ver, p, path):
         if e["status"] == "geloescht":          # frueher aufgeraeumt, jetzt erneut geladen
             e["status"], e["in_test"] = "neu", True
             _hist(e, "neu", f"erneut im Test-Repo ({p['id']})", "sync")
-        if e.get("in_test") is False and e["status"] in OPEN:
+        if e.get("in_test") is False:          # bewusst erneut geladen (z. B. fuer das Labor)
             e["in_test"] = True
     _update(fn)
     if fresh:
@@ -164,6 +189,10 @@ def register_os(repo, pid, snap):
             e = {"profile": pid, "snapshot": snap, "found": _iso(), "status": "neu", "summary": summary,
                  "in_test": True, "test": None, "release": None}
             _hist(e, "neu", "im Test-Repo", "sync")
+            for s2, y in lst.items():      # aeltere, nie getestete Staende sind damit ueberholt
+                if y.get("status") == "neu":
+                    y["status"] = "ersetzt"
+                    _hist(y, "ersetzt", f"neuerer Stand {snap} im Test-Repo", "sync")
             lst[snap] = e
     _update(fn)
 
@@ -417,8 +446,11 @@ class Releases:
         return True
 
     # ------------------------------------------------------------ Testergebnis
-    def set_test(self, stream, key, ok, *, by=None, comment="", log_path=None, systems=None, running=False):
-        """Testergebnis eintragen (stream 'checkmk' mit key '<edition>:<version>' oder Profil mit Stand)."""
+    def set_test(self, stream, key, ok, *, by=None, comment="", log_path=None, systems=None, running=False,
+                 aborted=False):
+        """Testergebnis eintragen (stream 'checkmk' mit key '<edition>:<version>' oder Profil mit Stand).
+        running: Test beginnt (Status 'im_test'); aborted: Test konnte nicht durchgefuehrt werden
+        (z. B. Labor nicht erreichbar) – der vorherige Status kommt zurueck, kein Ergebnis."""
         res = {"time": _iso(), "by": by or who(), "ok": ok, "comment": comment, "log": str(log_path or ""),
                "systems": systems or []}
         found = []
@@ -429,10 +461,20 @@ class Releases:
                 return
             found.append(True)
             if running:
-                x["status"] = "im_test"
+                if x["status"] in OPEN and x["status"] != "im_test":
+                    x["status_vor_test"] = x["status"]
+                    x["status"] = "im_test"
                 _hist(x, "im_test", comment, res["by"])
                 return
+            prev = x.pop("status_vor_test", None)
+            if aborted:
+                if x["status"] == "im_test":
+                    x["status"] = prev if prev in OPEN else "neu"
+                x["abort"] = {"time": res["time"], "reason": comment}
+                _hist(x, "test_abgebrochen", comment, res["by"])
+                return
             x["test"] = res
+            x.pop("abort", None)
             if x["status"] in OPEN:
                 x["status"] = "test_ok" if ok else "test_fehler"
             _hist(x, "test_ok" if ok else "test_fehler", comment, res["by"])
@@ -530,9 +572,12 @@ class Releases:
             r = ret["test"]
             in_test = [e for e in lst if e.get("in_test", True)]
             keep = {e["version"] for e in in_test[-int(r["checkmk_versions"]):]} if int(r["checkmk_versions"]) else set()
+            # mit Labor-System bleibt der Produktivstand im Test-Repo (Ausgangsstand fuer den Labortest)
+            base = production_versions(self.cfg, ed) if self.lab_checkmk_possible() else set()
             for e in in_test:
                 v = e["version"]
-                prot = e["status"] == "im_test" or any(x[1] == ed and x[2] == v and x[3] == TEST for x in inst)
+                prot = e["status"] == "im_test" or v in base or \
+                    any(x[1] == ed and x[2] == v and x[3] == TEST for x in inst)
                 too_old = int(r.get("max_age_days") or 0) and age_days(e["found"]) > int(r["max_age_days"]) \
                     and e is not in_test[-1]
                 if not prot and (v not in keep or too_old):

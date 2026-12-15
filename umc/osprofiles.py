@@ -46,6 +46,33 @@ def profile_id(osr):
     return None
 
 
+# Neueste Major-Version je Distribution (Stand Dezember 2026). Nur fuer den Hinweis "neue OS-Major-Version
+# verfuegbar" – ein Major-Upgrade macht der Update-Manager nie selbst. Ueberschreibbar in der Konfiguration
+# (notify.os_latest), z. B. sobald eine neue Version erscheint oder erst nach Checkmk-Freigabe gemeldet werden soll.
+OS_LATEST = {
+    "ubuntu": "26.04", "debian": "13",
+    "rhel": "10", "rocky": "10", "almalinux": "10", "ol": "10", "centos": "10",
+    "sles": "16", "opensuse-leap": "16",
+}
+
+
+def os_major(os_id, version):
+    """Vergleichbare Major-Version: Ubuntu (26, 4) – jede LTS ist eine Major-Version; sonst (13,), (10,), (16,)."""
+    parts = [int(x) for x in re.findall(r"\d+", version or "")]
+    if not parts:
+        return None
+    return tuple(parts[:2]) if (os_id or "").lower() == "ubuntu" else (parts[0],)
+
+
+def newer_os_major(os_id, version, latest=None):
+    """Neuere Major-Version als die installierte (als Text) oder None."""
+    table = dict(OS_LATEST)
+    table.update(latest or {})
+    new = table.get((os_id or "").lower())
+    cur, nxt = os_major(os_id, version), os_major(os_id, new)
+    return new if cur and nxt and nxt > cur else None
+
+
 def os_label(osr):
     return osr.get("PRETTY_NAME") or f"{osr.get('ID', '?')} {osr.get('VERSION_ID', '')}"
 

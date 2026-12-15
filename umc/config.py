@@ -32,6 +32,22 @@ CUSTOMER_DEFAULT = {
     "channel": "freigabe",       # freigabe = Repo 2 (nur Freigegebenes), sofort = Repo 1 (ungetestet)
 }
 
+LAB_DEFAULT = {
+    "name": "",
+    "host": "",
+    "site": "",                  # Site im Labor (leer = nur OS-Tests)
+    "ssh_port": 22,
+    "jumphost": "",
+    "checkmk_host": "",          # Hostname in Checkmk (fuer Downtime, meist leer)
+    "enabled": True,
+    "notes": "",
+    "role": "labor",             # bekommt alles aus dem Test-Repo (Repo 1)
+    "api_url": "",               # optional: REST-API der Labor-Site (Versionspruefung nach dem Test)
+    "api_user": "",
+    "api_secret_file": "",
+    "api_verify_tls": True,
+}
+
 DEFAULTS = {
     "version": 1,
     "repo": {
@@ -110,9 +126,24 @@ DEFAULTS = {
         "mode": "always",                # always = nach jedem Lauf, problems = nur bei Fehlern/Hinweisen
         "manual_runs": False,            # auch bei Laeufen, die im Menue gestartet wurden
         "checkmk_localcheck": False,     # Status als Checkmk-Services auf dem Update-Server
+        # die folgenden Meldungen kommen unabhaengig von 'mode' (sofort, je Ereignis einmal):
+        "new_versions": True,            # neue Checkmk-Versionen / OS-Staende im Test-Repo
+        "test_results": True,            # Ergebnis jedes Labortests
+        "remind_days": 3,                # Erinnerung, wenn eine Freigabe so viele Tage wartet (0 = aus)
+        "os_major": True,                # Hinweis: fuer ein System gibt es eine neue OS-Major-Version
+        "os_latest": {},                 # neueste OS-Major-Versionen ueberschreiben, z. B. {"ubuntu": "26.04"}
     },
     "lab": {
         "enabled": False,                # Labormodus: Testsysteme zuruecksetzen (nur Testumgebung!)
+    },
+    "lab_systems": [],                   # Labor-Systeme (wie Kunden, bekommen alles aus dem Test-Repo)
+    "labtest": {
+        "auto": True,                    # nach dem Repo-Sync neue Staende automatisch im Labor testen
+        "checkmk": True,                 # Checkmk-Versionen testen
+        "os": True,                      # OS-Staende testen
+        "major": True,                   # auch neue Checkmk-Major-Versionen (Freigabe bleibt manuell)
+        "reset": True,                   # Labor-Site vor dem Test auf den Produktivstand zuruecksetzen
+        "web_check": True,               # Weboberflaeche der Site muss nach dem Update antworten
     },
     "web": {
         "listen": "127.0.0.1",           # 127.0.0.1 = nur lokal (Zugriff per SSH-Tunnel), 0.0.0.0 = im Netz
@@ -144,6 +175,8 @@ def load():
     data = json.loads(CONF_FILE.read_text())
     cfg = _merge(default_config(), data)
     cfg["customers"] = [_merge(copy.deepcopy(CUSTOMER_DEFAULT), c) for c in cfg.get("customers", [])]
+    cfg["lab_systems"] = [_merge(copy.deepcopy(LAB_DEFAULT), dict(t, role="labor"))
+                          for t in cfg.get("lab_systems", [])]
     migrate(cfg)
     return cfg
 
@@ -189,6 +222,26 @@ def new_customer():
 
 def find_customer(cfg, name):
     return next((c for c in cfg["customers"] if c["name"] == name), None)
+
+
+def new_lab():
+    return copy.deepcopy(LAB_DEFAULT)
+
+
+def find_lab(cfg, name):
+    return next((t for t in cfg.get("lab_systems", []) if t["name"] == name), None)
+
+
+def find_target(cfg, name):
+    """Kunde, Labor-System oder Master mit diesem Namen (oder None)."""
+    if cfg["master"].get("name") == name and cfg["master"].get("host"):
+        return master_target(cfg)
+    return find_customer(cfg, name) or find_lab(cfg, name)
+
+
+def all_names(cfg):
+    return {c["name"] for c in cfg["customers"]} | {t["name"] for t in cfg.get("lab_systems", [])} | \
+        ({cfg["master"]["name"]} if cfg["master"].get("name") else set())
 
 
 def master_target(cfg):
