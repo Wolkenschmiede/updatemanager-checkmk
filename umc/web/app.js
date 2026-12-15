@@ -1080,7 +1080,8 @@ function repoItem(v, it, where) {
   const e = findEntry(v, it);
   const stream = isC ? "checkmk" : "os", pid = isC ? null : it.profile;
   const acts = [];
-  if (e && where === 1) {
+  const open = ["neu", "im_test", "test_ok", "test_fehler"].includes(e && e.status);
+  if (e && where === 1 && open) {
     acts.push(h("button", { class: `btn sm ${e.status === "test_ok" ? "primary" : ""}`, text: "Freigeben", onclick: () => releaseDialog(stream, e, pid) }));
     if (e.status !== "im_test") {
       acts.push(labtestBtn(stream, e, pid));

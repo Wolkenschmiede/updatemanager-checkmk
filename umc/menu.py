@@ -1484,9 +1484,9 @@ def releases_menu(ctx):
             archive_dialog(ctx)
 
 
-def _pick(entries, title):
+def _pick(entries, title, empty="Nichts vorhanden."):
     if not entries:
-        print(dim("  Nichts vorhanden."))
+        print(dim(f"  {empty}"))
         pause()
         return None
     header(title)
@@ -1499,7 +1499,10 @@ def _pick(entries, title):
 
 def _release_dialog(ctx, repo1):
     from .release import Releases
-    e = _pick(repo1, "Was soll freigegeben werden? (Repo 1 → Repo 2)")
+    from .release import OPEN
+    e = _pick([x for x in repo1 if x.get("status") in OPEN], "Was soll freigegeben werden? (Repo 1 → Repo 2)",
+              "Nichts freizugeben – Repo 1 ist leer. Neues kommt mit dem nächsten Repo-Sync "
+              "(täglich oder: Menü 5 → 1 → 1).")
     if not e:
         return
     tested = e.get("status") == "test_ok"
@@ -1525,7 +1528,9 @@ def _release_dialog(ctx, repo1):
 
 def _test_result_dialog(ctx, repo1):
     from .release import Releases, cmk_key
-    e = _pick(repo1, "Wofür ein Testergebnis eintragen?")
+    from .release import OPEN
+    e = _pick([x for x in repo1 if x.get("status") in OPEN], "Wofür ein Testergebnis eintragen?",
+              "Nichts zu testen – Repo 1 ist leer.")
     if not e:
         return
     good = ask_yes("Test bestanden?", True)
@@ -1542,7 +1547,7 @@ def _test_result_dialog(ctx, repo1):
 def _revoke_dialog(ctx, repo2):
     from .release import Releases
     cands = [e for e in repo2 if e["kind"] == "checkmk" or e.get("snapshot")]
-    e = _pick(cands, "Welche Freigabe zurückziehen?")
+    e = _pick(cands, "Welche Freigabe zurückziehen?", "Repo 2 ist leer – nichts zurückzuziehen.")
     if not e:
         return
     if e["kind"] == "checkmk":

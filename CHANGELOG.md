@@ -1,5 +1,20 @@
 # Änderungen
 
+## 0.5.2
+
+Fehlerbehebungen nach dem ersten Einsatz von 0.5.1.
+
+- **Repo 1 zeigte nach der Umstellung noch den freigegebenen OS-Stand** (Menü f, `releases`, Weboberfläche) und bot
+  ihn unter „Freigeben“ an. Ursache: Bei leerem Repo 1 wurde der zuletzt gemerkte Stand angezeigt. Jetzt wird
+  „leer“ von „gerade nicht lesbar“ (aptly durch einen laufenden Sync belegt) unterschieden; nur im zweiten Fall
+  gilt der gemerkte Stand. Die Umstellung frischt den gemerkten Stand außerdem selbst auf.
+- Freigeben und Testergebnis bieten nur noch Offenes aus Repo 1 an; ist Repo 1 leer, steht das dort im Klartext.
+  In der Weboberfläche erscheinen die Knöpfe ebenfalls nur bei offenen Einträgen.
+- Checkliste: bei abweichender Uhrzeit ein Hinweis zur Zeitquelle statt „Verbindung testen“; fehlt Repo 1 in den
+  Paketquellen, der Weg zum erneuten Vorbereiten.
+- Menüs: nur Enter zeigt keine Meldung „Ungültige Auswahl“ mehr.
+- Vorbereitungs-Skript: Abschlusszeile nennt den Menüweg ab 0.5.1 (Menü 2 → System → 3).
+
 ## 0.5.1
 
 Bedienung überarbeitet – Terminal und Weboberfläche sollen auch beim ersten Mal ohne Handbuch verständlich sein.

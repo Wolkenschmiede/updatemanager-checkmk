@@ -354,14 +354,24 @@ class Repo:
 
     def current_snapshot(self, p, kind=PROD):
         """Veröffentlichter Stand eines Repos – None, wenn nichts oder der leere Stand veröffentlicht ist."""
+        return self.published_snapshot(p, kind) or None
+
+    def published_snapshot(self, p, kind=PROD):
+        """Veröffentlichter Stand: Name, '' (leer bzw. nichts veröffentlicht) oder None (gerade nicht lesbar,
+        z. B. weil aptly durch einen laufenden Sync belegt ist)."""
         if p["family"] != "apt":
             cur = self.pub(kind) / "rpm" / p["id"] / "current"
-            name = os.readlink(cur).split("/")[-1] if cur.is_symlink() else None
-            return None if name == EMPTY else name
+            name = os.readlink(cur).split("/")[-1] if cur.is_symlink() else ""
+            return "" if name == EMPTY else name
         rc, out = self.aptly("publish", "show", p["codename"], self.prefix(kind, p["distro"]),
                              mutating=False, quiet=True)
-        m = re.search(r"main:\s+(\S+)", out) if rc == 0 else None
-        return m.group(1) if m and not m.group(1).startswith(f"{EMPTY}-") else None
+        if rc != 0:
+            low = (out or "").lower()
+            return "" if "published repo" in low and "not found" in low else None
+        m = re.search(r"main:\s+(\S+)", out)
+        if not m:
+            return None
+        return "" if m.group(1).startswith(f"{EMPTY}-") else m.group(1)
 
     def publish_empty(self, p, kind=TEST):
         """Leeren Stand veröffentlichen: Repo 1 enthält nach einer Freigabe nichts mehr für dieses

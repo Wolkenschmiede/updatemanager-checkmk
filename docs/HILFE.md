@@ -1206,7 +1206,7 @@ Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 6) · Timer: `systemctl li
 
 ---
 
-## Grenzen (Stand 0.5.1)
+## Grenzen (Stand 0.5.2)
 
 - **OS-Release-Upgrades** (z. B. Ubuntu 22.04 → 24.04) bleiben manuell – der Update-Manager meldet nur, wo eine
   neue Major-Version verfügbar ist.

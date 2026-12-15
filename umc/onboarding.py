@@ -77,6 +77,12 @@ def checklist(cfg, with_timer=True, timer_state=None):
         elif "Tunnel" in p.get("msg", ""):
             add(f"sys:{t['name']}", False, f"{n}: vorbereitet, aber Repo noch leer",
                 "Menü 5 → 1 → 1 (Repo aktualisieren), danach Verbindung testen", web="repo-sync")
+        elif "Uhrzeit" in p.get("msg", ""):
+            add(f"sys:{t['name']}", False, f"{n}: {_short(p.get('msg'))}",
+                "auf dem System: sudo systemctl restart systemd-timesyncd, dann prüfen mit timedatectl "
+                "(Hilfe: Fehlerbehebung); danach Menü 3 → 1", web="check")
+        elif "Vorbereitung erneut" in p.get("msg", ""):
+            add(f"sys:{t['name']}", False, f"{n}: {_short(p.get('msg'))}", _fix_target(role, t))
         else:
             add(f"sys:{t['name']}", False, f"{n}: {_short(p.get('msg'))}", "Verbindung testen: Menü 3 → 1",
                 web="check")

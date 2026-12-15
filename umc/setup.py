@@ -808,7 +808,7 @@ if sshd -T 2>/dev/null | grep -qiE '^allowtcpforwarding (no|local)'; then
 fi
 
 echo
-echo "Fertig. Test vom Update-Server: updatemanager-checkmk -> Kunden/Master -> Verbindung testen"
+echo "Fertig. Test vom Update-Server: updatemanager-checkmk -> Menue 2 -> System -> 3 (Verbindung testen)"
 """
 
 

@@ -845,6 +845,7 @@ class Releases:
                     if x:
                         x["in_test"] = False
                 _update(gone)
+        self.repo.remember_snapshots()
         if ok:
             update_state(lambda s: s.update({"repo1_nur_neues": _iso()}))
             self.log.ok("Repo 1 bereinigt – Freigegebenes liegt nur noch in Repo 2")
