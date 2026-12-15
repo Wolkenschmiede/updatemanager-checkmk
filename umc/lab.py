@@ -65,7 +65,8 @@ class Lab:
 
     def backups(self, t):
         """Backups dieser Site auf dem System: {version: dateiname} (neuestes je Version)."""
-        rc, out = self.remote.out(t, f"ls -1t ~/updatemanager-backups/{t['site']}_*.tar.gz 2>/dev/null")
+        rc, out = self.remote.out(t, f"ls -1t ~/updatemanager-backups/{t['site']}_*.tar.gz "
+                                     f"~/updatemanager-backups/basis/{t['site']}_*.tar.gz 2>/dev/null; true")
         res = {}
         for line in out.splitlines() if rc == 0 else []:
             m = re.search(rf"/{re.escape(t['site'])}_(\d+\.\d+\.\d+(?:p\d+)?)_\d{{8}}-\d{{6}}\.tar\.gz$", line)
@@ -84,9 +85,9 @@ class Lab:
         ed = self.cfg["checkmk"]["edition"]
         if vparse(target) >= vparse(cur_base):
             return None, f"Checkmk {cur_base} ist nicht neuer als {target} – uebersprungen"
-        if vparse(target)[:3] != vparse(cur_base)[:3]:
-            return self.upd._fail(name, "lab", f"{target} ist ein anderer Zweig als {cur_base} – nur innerhalb eines "
-                                               "Zweigs moeglich")
+        if vparse(target)[:3] != vparse(cur_base)[:3] and target not in self.backups(t):
+            return self.upd._fail(name, "lab", f"{target} ist ein anderer Zweig als {cur_base} – ohne Backup von "
+                                               f"{target} nur innerhalb eines Zweigs moeglich")
         if info.get("edition") != ed:
             return self.upd._fail(name, "lab", f"Edition der Site ({info.get('edition')}) passt nicht zu {ed}")
         self.log.step(f"Labor: {name} / Site {site}  Checkmk {cur_base} -> {target}")

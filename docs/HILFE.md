@@ -66,6 +66,7 @@ Kurzhilfe mit allen Befehlen: `updatemanager-checkmk -h` · diese Hilfe: `update
 | Kunde vorübergehend aussetzen | Menü **2 → Kunde → 2** (deaktivieren) |
 | Kunde entfernen | Menü **2 → Kunde → 9**, auf der VM `tools/entfernen-system.sh` (siehe „Entfernen und komplett zurücksetzen“) |
 | Master ändern | Menü **3 → 1**; ist es eine neue VM: **3 → 4** (vorbereiten) und **3 → 3** (testen) |
+| **Labor-System anlegen** | Menü **l → 1 → n**: wie ein Kunde, bekommt aber alles aus dem Test-Repo und wird nur vom Labortest aktualisiert (Kapitel „Labortest“) |
 | Was fehlt noch? | Menü **e** oder `updatemanager-checkmk checklist` |
 
 Neu angelegte Systeme werden automatisch in den nächsten Repo-Sync und das nächste Wartungsfenster aufgenommen.
@@ -380,6 +381,9 @@ automatisch per Admin-Login (scp + sudo) oder von Hand ausgeführt werden und l�
 | `updatemanager-checkmk web passwd [NAME]` | Benutzer der Weboberfläche anlegen / Passwort ändern |
 | `updatemanager-checkmk web tls` | HTTPS-Zertifikat erzeugen und HTTPS einschalten |
 | `updatemanager-checkmk web listen 0.0.0.0` | Weboberfläche im Netz erreichbar machen (`127.0.0.1` = nur lokal) |
+| `updatemanager-checkmk labtest` | offene Stände auf den Labor-Systemen testen (`labtest checkmk VERSION`, `labtest os PROFIL [STAND]`) |
+| `updatemanager-checkmk lab-systems` | Labor-Systeme und letzte Labortests |
+| `updatemanager-checkmk os-majors` | Systeme mit neuer OS-Major-Version (nur Hinweis) |
 | `updatemanager-checkmk lab on` / `off` | Labormodus (nur Testumgebung) |
 | `updatemanager-checkmk lab-rollback …` | Testsysteme auf alten Stand zurücksetzen (siehe Kapitel Labormodus) |
 | `updatemanager-checkmk setup` | Einrichtungsassistent erneut starten |
@@ -402,6 +406,10 @@ Rückgabewerte: `0` OK · `1` Fehler bei mindestens einem System · `2` Aufruf/E
 fertig ist (bis zu 3 Stunden), statt abzubrechen. Ist die letzte Suche nach Checkmk-Versionen älter als
 6 Stunden, sucht das Wartungsfenster vor dem Checkmk-Teil selbst nach neuen Versionen. Empfohlen bleibt:
 Repo-Sync einige Stunden vor dem Fenster (Standard 05:30, Fenster 09:00).
+
+**Der Repo-Sync** erfasst die Systeme, prüft Signaturen, lädt neue Checkmk-Versionen und OS-Stände ins Test-Repo,
+meldet sie sofort per Teams, testet sie auf den Labor-Systemen, gibt nach den Regeln frei, räumt auf, erinnert an
+wartende Freigaben und meldet neue OS-Major-Versionen.
 
 **So startet der Zeitplan:** Ein einziger Timer (`updatemanager-checkmk-zeitplan`) prüft jede Minute die
 eingestellten Zeiten. Ist die Repo-Sync-Zeit erreicht, startet der Sync; hat das Wartungsfenster begonnen, startet
@@ -541,7 +549,9 @@ Paketverwaltung ablehnen – auch wenn jemand die Quelle falsch einträgt.
 
 1. **Sync** (täglich): neue Checkmk-Version bzw. neuer OS-Stand → Test-Repo, Status *neu*. Unverändert gebliebene
    Spiegel erzeugen keinen neuen Stand.
-2. **Test**: Labortest (Etappe 3) oder von Hand – `updatemanager-checkmk test-result …` bzw. Menü **f → 4**.
+2. **Test**: automatisch direkt nach dem Sync auf den Labor-Systemen (Kapitel „Labortest“) oder von Hand –
+   `updatemanager-checkmk test-result …` bzw. Menü **f → 4**. Neue Stände und Testergebnisse kommen sofort per
+   Teams.
 3. **Freigabe**: manuell (Menü **f**, Befehl `release`) oder automatisch nach den Regeln. Dabei wird geprüft:
    gültige Herstellersignatur **und** genau die getestete Datei (SHA256). Danach liegt sie im Freigabe-Repo,
    signiert mit dem Freigabe-Schlüssel, und unter `freigaben/` steht ein signiertes Freigabe-Protokoll
@@ -599,7 +609,9 @@ Ohne bestandenen Test fragt das Menü nach; der Befehl verlangt `--ohne-test`.
 
 Die ältesten Einträge werden zuerst entfernt. **Nie** entfernt werden: der aktuelle Stand eines Repos, Versionen,
 die auf einem System installiert sind (Test-Repo: Kanal Sofort/Labor; Freigabe-Repo: alle anderen und der Master),
-und alles, was gerade getestet wird. Eine Datei verlässt die Ablage erst, wenn kein Repo sie mehr braucht.
+und alles, was gerade getestet wird. Gibt es ein Labor-System mit Site, bleibt außerdem der **Produktivstand**
+(je Zweig die neueste freigegebene Checkmk-Version und die Version des Masters) im Test-Repo – er ist der
+Ausgangsstand für den Labortest. Eine Datei verlässt die Ablage erst, wenn kein Repo sie mehr braucht.
 
 ### Umstellung von 0.4.6
 
@@ -611,6 +623,63 @@ Test-Repos an) und die betroffenen Systeme neu vorbereiten.
 
 Achtung Standardregeln: Checkmk wird nur noch manuell freigegeben, OS-Stände nach Labortest – ohne Labor-System
 manuell. Wer das bisherige Verhalten will: Menü **f → 6** → `ungetestet`, Wartezeit 0.
+
+---
+
+## Labortest (Labor-Systeme)
+
+Ein **Labor-System** ist eine VM wie beim Kunden (gleiches Betriebssystem, Checkmk-Site), die alles aus dem
+**Test-Repo** bekommt. Sie wird **nie im Wartungsfenster** aktualisiert, sondern nur vom Labortest. Ideal ist je
+Betriebssystem der Kunden ein Labor-System mit Site; mehrere sind möglich.
+
+**Anlegen:** Menü **l → 1 → n** (Name, Adresse, Site, optional REST-API der Labor-Site), danach vorbereiten wie
+einen Kunden (Admin-Login; das Skript hinterlegt den Freigabe- und den Test-Schlüssel). Vorher einmal Menü
+**9 → 2**, falls das Test-Repo (nginx `127.0.0.1:8081`) noch nicht eingerichtet ist. Labor-Systeme erscheinen in
+Status, Vorprüfung und Checkliste mit der Rolle *Labor*.
+
+### Ablauf
+
+Nach jedem Repo-Sync testet der Update-Manager automatisch, was neu im Test-Repo ist (Einstellung Menü **l → 3**):
+erst den neuesten OS-Stand je Betriebssystem, dann je Checkmk-Zweig die neueste Version – dieselbe Reihenfolge wie
+im Wartungsfenster.
+
+| Schritt | Checkmk-Version | OS-Stand |
+|---|---|---|
+| 1. Ausgangsstand | Labor-Site auf den **Produktivstand** bringen: ist sie neuer, wird sie zurückgesetzt (Backup → `omd restore`), ist sie älter, erst auf den Produktivstand aktualisiert | der Stand im Test-Repo; ein älterer Stand wird dafür kurz veröffentlicht und danach zurückgestellt |
+| 2. Update | genau wie im Wartungsfenster: Vorprüfung, Backup, Paket aus dem Test-Repo (Signaturen geprüft), `omd update`, Rollback bei Fehler | genau wie im Wartungsfenster, mit Neustart, falls nötig |
+| 3. Prüfungen | alle Dienste der Site laufen (`omd status`), Version stimmt, Weboberfläche der Site antwortet, optional REST-API der Labor-Site | danach keine offenen Updates, Site und Weboberfläche laufen |
+| 4. Ergebnis | *Test bestanden* bzw. *Test fehlgeschlagen* mit Details je Labor-System, Log und Teams-Meldung (inkl. nächstem Schritt) | ebenso |
+
+- **Produktivstand** = je Zweig die neueste freigegebene Version (sonst die Version des Masters). Bei einer
+  Major-Version ist es der Stand des alten Zweigs – getestet wird also genau der Schritt, den die Kunden machen.
+- Vom Produktivstand legt der Labortest einmal ein **Basis-Backup** auf dem Labor-System an
+  (`~/updatemanager-backups/basis/`). Damit klappt das Zurücksetzen auch über Zweige hinweg; ältere Basis-Backups
+  werden automatisch entfernt.
+- **Nicht getestet** (Labor nicht erreichbar, Zurücksetzen unmöglich): der Status bleibt *neu*, in der Historie
+  steht *Test abgebrochen*, Teams meldet es einmal. Beim nächsten Repo-Sync wird es erneut versucht.
+- Ein fehlgeschlagener Test verhindert jede automatische Freigabe – auch bei der Regel `ungetestet`.
+- Hing ein Test länger als 12 Stunden (Absturz, Neustart des Update-Servers), wird er beim nächsten Lauf als
+  abgebrochen markiert.
+
+### Von Hand
+
+| Aufgabe | Befehl (oder Menü **l → 2** bzw. **f → 9**) |
+|---|---|
+| alles Offene testen | `updatemanager-checkmk labtest` |
+| eine Checkmk-Version | `labtest checkmk 2.5.0p15` (`--ohne-reset`: Labor-Site nicht vorher zurücksetzen) |
+| einen OS-Stand | `labtest os ubuntu-noble [STAND]` |
+| Labor-Systeme und letzte Tests | `lab-systems` |
+| Testergebnis ohne Labor eintragen | `test-result …` (Kapitel „Test-Repo und Freigabe-Repo“) |
+
+### Einstellungen (Menü **l → 3**)
+
+| Einstellung | Standard | Bedeutung |
+|---|---|---|
+| automatisch nach dem Repo-Sync | an | neue Stände sofort testen |
+| Checkmk-Versionen / OS-Stände | an / an | was getestet wird |
+| auch Major-Versionen | an | testet den Major-Schritt; die Freigabe bleibt trotzdem manuell (Regel „Major nur manuell“) |
+| Zurücksetzen auf den Produktivstand | an | aus = Test ab dem Stand, auf dem das Labor gerade ist |
+| Weboberfläche prüfen | an | Anmeldeseite der Site muss antworten (HTTP auf Port 80, sonst HTTPS) |
 
 ---
 
@@ -708,8 +777,25 @@ Zwei Wege, beide optional und unabhängig voneinander (Menü **b**):
 
 | Weg | Was man sieht |
 |---|---|
-| Teams-Kanal | nach jedem Wartungslauf/Update eine Karte mit Ergebnis je System; Fehler beim Repo-Abgleich; einmalig jede neue Checkmk-Major-Version im Repo |
-| Checkmk (im Master) | Services *Updatemanager …* am Host des Update-Servers: Repo-Sync, Wartungslauf, Systeme, Checkmk-Versionen, Zeitplan – mit WARN/CRIT und damit auch den normalen Checkmk-Benachrichtigungen |
+| Teams-Kanal | nach jedem Wartungslauf/Update eine Karte mit Ergebnis je System; Fehler beim Repo-Abgleich; sofort: neue Stände im Test-Repo, Labortest-Ergebnisse, Freigaben, Erinnerungen, neue OS-Major-Versionen, abgelehnte Signaturen |
+| Checkmk (im Master) | Services *Updatemanager …* am Host des Update-Servers: Repo-Sync, Wartungslauf, Systeme, Checkmk-Versionen, Freigaben, OS-Versionen, Signaturen, Zeitplan – mit WARN/CRIT und damit auch den normalen Checkmk-Benachrichtigungen |
+
+### Meldungen zu Test-Repo, Labortest und Freigaben (Menü **b → 7**)
+
+Diese Meldungen kommen sofort und unabhängig von „nur bei Problemen“ – jedes Ereignis einmal:
+
+| Meldung | wann | Inhalt |
+|---|---|---|
+| Neu im Test-Repo | nach dem Sync, sobald eine neue Checkmk-Version oder ein neuer OS-Stand im Test-Repo liegt | Version bzw. Stand, betroffene Systeme, bei Checkmk-Major auch „nicht verfügbar für …“ (OS-Upgrade nötig), geänderte Pakete/Kernel, nächster Schritt (Labortest, Freigabe-Regel, Datum der automatischen Freigabe) |
+| Labortest bestanden / FEHLGESCHLAGEN | nach jedem Labortest | Ergebnis je Labor-System mit Details, nächster Schritt, Log |
+| Freigegeben / Freigabe zurückgezogen | bei jeder Freigabe | wer, Regel, Kommentar, Test ja/nein |
+| Freigaben warten | täglich, wenn ein Stand länger als *N* Tage (Standard 3) auf eine Handlung wartet: manuelle Freigabe offen, Test fehlgeschlagen, Labortest steht aus | Liste mit dem nötigen Schritt; je Stand höchstens alle *N* Tage |
+| Neue OS-Major-Version verfügbar | einmal je System und neuer Version | z. B. *kunde_a: Ubuntu 22.04 → ubuntu 26.04*. **Es wird kein Upgrade eingespielt.** |
+
+**Neue OS-Major-Version:** Grundlage ist eine eingebaute Tabelle der neuesten Versionen (Ubuntu 26.04, Debian 13,
+RHEL/Rocky/Alma/Oracle 10, SLES/Leap 16 – Stand Dezember 2026). Sie lässt sich in Menü **b → 7** anpassen, z. B.
+um eine neue Version zu ergänzen oder erst zu melden, wenn Checkmk sie unterstützt. Anzeige jederzeit:
+`updatemanager-checkmk os-majors`, Status-Übersicht und Service *Updatemanager OS-Versionen*.
 
 ### Teams-Kanal einrichten
 
@@ -756,17 +842,20 @@ Der Update-Server braucht dafür HTTPS-Zugang zu der Adresse in der Webhook-URL 
 | Updatemanager Systeme | kein System mit Fehler | – | mindestens ein System mit Fehler beim letzten Lauf |
 | Updatemanager Checkmk-Versionen | keine Blockade (zeigt neue Major-Versionen an) | Major-Update blockiert (Grund im Text) | – |
 | Updatemanager Signaturen | keine Ablehnung in den letzten 7 Tagen | – | Datei ohne gültige Herstellersignatur abgelehnt (7 Tage) |
+| Updatemanager Freigaben | Anzahl neu / Test bestanden im Test-Repo | Labortest fehlgeschlagen oder Freigabe wartet länger als *N* Tage | – |
+| Updatemanager OS-Versionen | Info: Systeme mit neuer OS-Major-Version (kein automatisches Upgrade) | – | – |
 | Updatemanager Zeitplan | Info zum Wartungsfenster | – | – |
 
 ---
 
 ## Labormodus: Testsysteme auf alten Stand zurücksetzen
 
-Nur für Testumgebungen. Damit lässt sich prüfen, ob Repo-Sync, Wartungsfenster und Benachrichtigungen
+Nicht zu verwechseln mit dem Labortest: Der **Labormodus** setzt *Kunden-*Testsysteme absichtlich auf einen alten
+Stand. Nur für Testumgebungen. Damit lässt sich prüfen, ob Repo-Sync, Wartungsfenster und Benachrichtigungen
 wirklich alles automatisch aktualisieren. Einschalten im Terminal (aus Sicherheitsgründen nicht in der
-Oberfläche): im Menü **l (Labor) → 1 Labormodus einschalten**. Danach im selben Menü **2 Testsysteme
+Oberfläche): im Menü **l (Labor) → 4 Labormodus einschalten**. Danach im selben Menü **5 Testsysteme
 zurücksetzen** wählen – oder in der Weboberfläche die neue Seite **Labor** öffnen. Nach dem Test wieder
-**l → 1** zum Ausschalten. (Alternativ per Befehl: `updatemanager-checkmk lab on` / `lab off`.)
+**l → 4** zum Ausschalten. (Alternativ per Befehl: `updatemanager-checkmk lab on` / `lab off`.)
 
 **Was zurückgesetzt wird** (Systeme frei wählbar, Kunden zuerst, Master zuletzt):
 
@@ -870,7 +959,7 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 | 9 System | Update-Server prüfen/einrichten, Assistent |
 | b | Benachrichtigungen: Teams-Kanal, Checkmk-Services |
 | w | Weboberfläche: ein/aus, Benutzer, Adresse, HTTPS |
-| l | Labor: Labormodus ein/aus, Testsysteme auf alten Stand zurücksetzen (nur Testumgebung) |
+| l | Labor: Labor-Systeme verwalten, Labortest starten und einstellen; Labormodus (nur Testumgebung) |
 | t | Testmodus (Dry-Run) ein/aus |
 | h | Hilfe nach Kapiteln |
 
@@ -905,6 +994,9 @@ state/sigcache/                 bereits geprüfte rpm-Pakete (Name, Größe, Zei
                                        Passphrasen der Repo-Schlüssel: repo-key-passphrase, test-key-passphrase)
 /etc/systemd/system/updatemanager-checkmk-*.{service,timer}   Zeitplan
 /etc/systemd/system/updatemanager-checkmk-web.service         Weboberfläche (optional)
+
+Auf Labor-Systemen:
+~svc-update/updatemanager-backups/basis/   Basis-Backup des Produktivstands (Ausgangsstand für den Labortest)
 ```
 
 ---
@@ -985,15 +1077,21 @@ Danach neu installieren wie im Schnellstart beschrieben.
 | „unbekannter Fingerabdruck“ | Der geladene Schlüssel passt nicht zum festgehaltenen. Auf der Seite des Herstellers prüfen, dann bewusst importieren |
 | „Signaturpruefung nicht moeglich“ | `gpg`/`rpmkeys` fehlen oder der Checkmk-Schlüssel ist nicht ladbar (download.checkmk.com erreichbar?) – es wird nichts übernommen und nichts ausgerollt |
 | Vorprüfung: „Checkmk-Signaturschluessel fehlt“ | rpm-System mit Vorbereitung vor 0.4.6 – Vorbereitung erneut ausführen |
+| Labortest „nicht möglich“ / *Test abgebrochen* | Labor-System nicht erreichbar, falsche Edition, oder es steht schon auf der Version und lässt sich nicht zurücksetzen (kein Backup des Produktivstands, über Zweige nur mit Basis-Backup). Labor-Site von Hand auf den Produktivstand bringen, dann `labtest checkmk VERSION` |
+| Labortest: „Weboberflaeche antwortet nicht“ | Apache der Site läuft nicht oder nur HTTPS ohne `curl` auf dem Labor-System – Site prüfen oder die Prüfung in Menü l → 3 abschalten |
+| Labortest: „Updates sind danach noch offen“ | Paketquelle des Labor-Systems zeigt nicht nur auf das Test-Repo, oder Pakete werden zurückgehalten (`apt-mark showhold`) |
 
 Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 8) · Timer: `systemctl list-timers 'updatemanager-checkmk-*'`
 · Ausgabe des Zeitplans: `journalctl -u updatemanager-checkmk-zeitplan`
 
 ---
 
-## Grenzen (Stand 0.4.7)
+## Grenzen (Stand 0.4.8)
 
-- **OS-Release-Upgrades** (z. B. Ubuntu 22.04 → 24.04) bleiben manuell.
+- **OS-Release-Upgrades** (z. B. Ubuntu 22.04 → 24.04) bleiben manuell – der Update-Manager meldet nur, wo eine
+  neue Major-Version verfügbar ist.
+- Der Labortest prüft Update, Dienste, Weboberfläche und optional die REST-API. Fachliche Tests (z. B. ob alle
+  Checks eines Kunden laufen) ersetzt er nicht – dafür gibt es die Wartezeit und das manuelle Testergebnis.
 - Debian, EL-Familie und SUSE sind eingebaut, aber noch nicht an echten Systemen getestet.
 - Kommerzielle Editionen: Download-Zugang (`user:passwort`) wird benötigt, die Download-Adressen sind noch nicht
   mit echten Zugangsdaten geprüft.

@@ -45,6 +45,12 @@ Befehle:
   checkmk-cleanup        Checkmk-Pakete loeschen, die keine Site mehr braucht
   repo-cleanup           alte Repo-Staende (OS-Spiegel) aufraeumen
   repo-rollback ID STAND aelteren Repo-Stand eines Betriebssystems veroeffentlichen
+  lab-systems            Labor-Systeme mit Betriebssystem und Checkmk-Version anzeigen (anlegen: Menue l -> 1)
+  labtest                alle offenen Staende im Labor testen (wie nach dem Repo-Sync)
+  labtest checkmk VERSION        bestimmte Checkmk-Version im Labor testen (--ohne-reset: Labor-Site nicht
+                                 vorher auf den Produktivstand zuruecksetzen)
+  labtest os PROFIL [STAND]      OS-Stand im Labor testen (Standard: aktueller Stand im Test-Repo)
+  os-majors              Systeme, fuer die es eine neue OS-Major-Version gibt (kein automatisches Upgrade)
   lab on|off|status      Labormodus (nur Testumgebung): Systeme auf alten Stand zuruecksetzen
   lab-versions           aeltere Checkmk-Versionen des aktuellen Zweigs anzeigen
   lab-rollback           Testsysteme zuruecksetzen: --checkmk VERSION, --os, --clear-repo, --only NAME
@@ -178,7 +184,7 @@ def interactive_yes(question):
 
 def print_releases(cfg):
     from .common import Log as _Log
-    from .release import Releases, STATUS, MODES, fmt_snapshot, short_status, summary_text
+    from .release import Releases, MODES, fmt_snapshot, short_status, summary_text
     from .repo import Repo
     rel = Releases(Repo(cfg, _Log(echo=False)))
     ov = rel.overview()
@@ -261,6 +267,54 @@ def _cleanup(rp):
     return Releases(rp).cleanup_all() >= 0
 
 
+def _labtest(upd, args, flags):
+    from .labtest import LabTest
+    lt = LabTest(upd)
+    if len(args) == 1:
+        return lt.run_open(notify=True)
+    if len(args) >= 3 and args[1] == "checkmk":
+        r = lt.checkmk(args[2], reset=False if flags["--ohne-reset"] else None)
+    elif len(args) >= 3 and args[1] == "os":
+        r = lt.os(args[2], args[3] if len(args) > 3 else None)
+    else:
+        print(red("Aufruf: updatemanager-checkmk labtest [checkmk VERSION | os PROFIL [STAND]]"))
+        return False
+    upd.summary("Labortest", {t: (st, "bestanden" if st else "fehlgeschlagen" if st is False else "nicht getestet")
+                              for t, st in lt.done})
+    return r is not False and r is not None
+
+
+def print_lab_systems(cfg):
+    from .labtest import last_tests, overview
+    rows = overview(cfg)
+    if not rows:
+        print("Keine Labor-Systeme. Anlegen: Menue l -> 1 (oder Weboberflaeche).")
+    for r in rows:
+        print(f"{r['name']:<18} {r['host']:<18} Site {r['site'] or '–':<10} {r['label'] or 'noch nicht erfasst':<28} "
+              f"Checkmk {r['checkmk'] or '–'}" + ("" if r["enabled"] else "  (deaktiviert)"))
+    tests = last_tests(8)
+    if tests:
+        print("\nLetzte Labortests:")
+    for t in tests:
+        print(f"  {t.get('time', '')[:16].replace('T', ' ')}  {'OK    ' if t.get('ok') else 'FEHLER'}  {t['what']}")
+    return 0
+
+
+def print_os_majors(cfg):
+    from .common import load_state
+    from .notify import os_major_check
+    found = os_major_check(cfg, Log(echo=False), dry_run=True)
+    if not found:
+        print("Alle Kunden und der Master laufen auf der neuesten OS-Major-Version (laut Tabelle; "
+              "anpassbar ueber notify.os_latest).")
+    for n, f in sorted(found.items()):
+        print(f"{n:<20} {f['label']:<32} -> {f['os_id']} {f['latest']}")
+    st = (load_state().get("os_majors") or {}).get("time")
+    if st:
+        print(f"\nZuletzt beim Repo-Sync geprueft: {st[:16].replace('T', ' ')}")
+    return 0
+
+
 def _need(args, n, usage):
     if len(args) <= n:
         print(red(f"Aufruf: updatemanager-checkmk {usage}"))
@@ -270,7 +324,9 @@ def _need(args, n, usage):
 
 def _checkmk_check(cfg, upd, api, repo):
     from .menu import master_version
+    from .notify import announce_new
     repo.check_checkmk(master_version(cfg, api, upd))
+    announce_new(cfg, repo.log, repo, repo.dry)
     return True
 
 
@@ -312,7 +368,8 @@ def main(argv):
     if "--version" in args:
         print(f"updatemanager-checkmk {VERSION}")
         return 0
-    flags = {f: f in args for f in ("--dry-run", "--force", "--no-master", "--os", "--clear-repo", "--ohne-test")}
+    flags = {f: f in args for f in ("--dry-run", "--force", "--no-master", "--os", "--clear-repo", "--ohne-test",
+                                     "--ohne-reset")}
     args = [a for a in args if a not in flags]
     only_raw = _opt(args, "--only")
     prof_opt = _opt(args, "--profile")
@@ -357,6 +414,10 @@ def main(argv):
             return _vendor_keys(cfg, args[1:])
         if cmd == "releases":
             return print_releases(cfg)
+        if cmd == "lab-systems":
+            return print_lab_systems(cfg)
+        if cmd == "os-majors":
+            return print_os_majors(cfg)
         if cmd == "lab-versions":
             from .lab import Lab
             log, remote, api, repo, upd = Ctx(cfg).tools()
@@ -404,8 +465,7 @@ def main(argv):
             if len(args) < 2:
                 print(red("Aufruf: updatemanager-checkmk prepare NAME"))
                 return 2
-            t = config.find_customer(cfg, args[1]) or (
-                config.master_target(cfg) if cfg["master"].get("name") == args[1] else None)
+            t = config.find_target(cfg, args[1])
             if not t:
                 print(red(f"Unbekannt: {args[1]}"))
                 return 2
@@ -439,6 +499,7 @@ def main(argv):
             "repo-rollback": ("repo-rollback", lambda u, r, a, rp, lg: _need(args, 2, "repo-rollback ID STAND")
                               and _rollback(rp, args[1], args[2])),
             "lab-rollback": ("labor", lambda u, r, a, rp, lg: _lab_rollback(cfg, u, only, cmk_opt, flags)),
+            "labtest": ("labortest", lambda u, r, a, rp, lg: _labtest(u, args, flags)),
             "edition-switch": ("edition", lambda u, r, a, rp, lg: u.edition_switch(args[1]) if len(args) > 1
                                else (print(red("Aufruf: updatemanager-checkmk edition-switch EDITION")) or False)),
         }

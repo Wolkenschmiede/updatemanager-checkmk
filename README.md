@@ -63,8 +63,10 @@ updatemanager-checkmk macht daraus einen automatischen, nachvollziehbaren Ablauf
 - 🛟 **Sicher** – Vorprüfung (SSH, sudo, Tunnel, Uhrzeit, Site), `omd update` ohne `-f`, Backup und automatischer Rollback.
 - 🗓️ **Zeitplan** – Repo-Sync täglich, Wartungsfenster frei wählbar. Änderungen gelten sofort, ohne sudo.
 - 🖥️ **Weboberfläche** – optional, zum Ein- und Ausschalten: Übersicht, Repository, Läufe live, Zeitplan, Einstellungen, Hilfe.
-- 🔔 **Benachrichtigungen** – Microsoft-Teams-Karte nach jedem Lauf (mit Paketliste) und Status als Checkmk-Services.
+- 🔔 **Benachrichtigungen** – Microsoft-Teams-Karte nach jedem Lauf (mit Paketliste), sofort bei neuen Ständen, Labortest-Ergebnissen, wartenden Freigaben und neuen OS-Major-Versionen; Status als Checkmk-Services.
 - 🧹 **Aufräumen** – nicht mehr benötigte Checkmk-Pakete im Repo und auf den Systemen (`omd cleanup`) werden entfernt.
+- 🔬 **Labortest** – Neue Stände werden nach dem Sync automatisch auf Labor-Systemen eingespielt und geprüft
+  (Dienste, Version, Weboberfläche); das Ergebnis steuert die automatische Freigabe.
 - 🧪 **Labormodus** – setzt Testsysteme auf ältere Checkmk- und OS-Stände zurück, um den kompletten Ablauf zu üben.
 - 🐍 **Ohne Abhängigkeiten** – Python 3, nur Standardbibliothek. Menü mit Einrichtungsassistent, alles auch als CLI-Befehl.
 

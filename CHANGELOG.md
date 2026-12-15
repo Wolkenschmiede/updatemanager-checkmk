@@ -1,5 +1,27 @@
 # Änderungen
 
+## 0.4.8
+
+Etappe 3 auf dem Weg zu 0.5.0: **Labortest und Benachrichtigungen**.
+
+- **Labor-Systeme** (Menü **l → 1**): VMs wie beim Kunden, bekommen alles aus dem Test-Repo, werden nie im
+  Wartungsfenster aktualisiert. Erscheinen in Status, Vorprüfung, Erfassung und Checkliste
+- **Labortest** automatisch nach jedem Repo-Sync (oder `labtest`, Menü **l → 2**): OS-Stand bzw. Checkmk-Version
+  genau wie im Wartungsfenster einspielen, vorher die Labor-Site auf den Produktivstand zurücksetzen (Basis-Backup,
+  auch über Zweige), danach prüfen: Dienste der Site, Version, Weboberfläche, optional REST-API, keine offenen
+  Updates. Ergebnis → *Test bestanden/fehlgeschlagen*; nicht testbar → Status bleibt, erneuter Versuch beim
+  nächsten Sync; hängengebliebene Tests werden erkannt
+- Mit Labor-System bleibt der Produktivstand im Test-Repo (Ausgangsstand für den Test)
+- **Teams sofort** (Menü **b → 7**, unabhängig von „nur bei Problemen“): neue Stände im Test-Repo mit betroffenen
+  Systemen, Paketen/Kernel und nächstem Schritt; Ergebnis jedes Labortests; Erinnerung, wenn eine Freigabe länger
+  als *N* Tage wartet; **neue OS-Major-Version** je System (kein Upgrade, nur Hinweis – auch `os-majors`, Status)
+- Checkmk-Services *Updatemanager Freigaben* (WARN bei fehlgeschlagenem Test oder langer Wartezeit) und
+  *Updatemanager OS-Versionen*
+- Ältere, nie getestete OS-Stände gelten als ersetzt, sobald ein neuer Stand im Test-Repo liegt
+- Neue Befehle: `labtest [checkmk VERSION | os PROFIL [STAND]]`, `lab-systems`, `os-majors`;
+  `prepare NAME` kennt Labor-Systeme
+- Der Labormodus (Kunden-Testsysteme zurücksetzen) liegt jetzt unter **l → 4/5**
+
 ## 0.4.7
 
 Etappe 2 auf dem Weg zu 0.5.0: **Test-Repo (Repo 1) und Freigabe-Repo (Repo 2)**.

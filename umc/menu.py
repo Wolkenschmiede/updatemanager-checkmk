@@ -105,6 +105,7 @@ def status_view(ctx, wait=True):
     if cfg["master"].get("host"):
         targets.append(("Master", config.master_target(cfg)))
     targets += [("Kunde", c) for c in cfg["customers"]]
+    targets += [("Labor", dict(t, role="labor")) for t in cfg.get("lab_systems", [])]
 
     def probe(item):
         role, t = item
@@ -160,6 +161,9 @@ def status_view(ctx, wait=True):
         print(yellow(f"  Neue Major-Version beim Hersteller: {mv}"))
     for v, pids in (chk.get("unsupported") or {}).items():
         print(yellow(f"  Checkmk {v} nicht verfuegbar fuer: {', '.join(pids)} (OS-Upgrade noetig)"))
+    for n, f in sorted(((st.get("os_majors") or {}).get("systems") or {}).items()):
+        print(yellow(f"  Neue OS-Major-Version fuer {n}: {f['label']} -> {f['os_id']} {f['latest']} "
+                     "(kein automatisches Upgrade)"))
     s = cfg["schedule"]
     print(f"  Wartungsfenster:       {weekdays_de(s['weekdays'])} {s['start']}-{s['end']} ({s['timezone']})"
           f"   Major automatisch: {'ja' if cfg['checkmk'].get('major_auto') else 'nein'}")
@@ -658,10 +662,19 @@ def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
     cmk_failed = log.errors > errs_before
     log.step("Spiegel synchronisieren (neue Staende ins Test-Repo)")
     ok = repo.sync()
+    from .notify import announce_new, os_major_check, remind_waiting
+    announce_new(cfg, log, repo, repo.dry)            # sofort melden, was neu im Test-Repo ist
+    lab_ok = True
+    if cfg["labtest"].get("auto", True) and upd.labs():
+        log.step("Labortest (neue Staende auf den Labor-Systemen)")
+        from .labtest import LabTest
+        lab_ok = LabTest(upd).auto()
     log.step("Freigaben pruefen (automatische Freigabe nach den Regeln)")
-    released = rel.auto_release()
+    rel.auto_release()
     log.step("Aufraeumen (Aufbewahrung je Repo)")
     rel.cleanup_all()
+    remind_waiting(cfg, log, repo, repo.dry)
+    os_major_check(cfg, log, repo.dry)
     if not repo.dry:
         update_state(lambda s: s.update({"repo_sync_result": {"time": now().isoformat(timespec="seconds"), "ok": ok}}))
     if not repo.dry:
@@ -674,7 +687,6 @@ def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
             s.setdefault("checkmk_plan", {}).update({"time": now().isoformat(timespec="seconds"), "blocked": blocked})
         update_state(_save)
     nt = Notifier(cfg, log, repo.dry)
-    nt.new_majors([m for m in res.get("majors", []) if m in repo.all_versions(TEST)])
     repo.flush_sig_alerts()             # eigene, sofortige Meldung (unabhaengig von 'nur bei Problemen')
     problems = []
     if sig_bad < 0:
@@ -687,6 +699,8 @@ def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
     if cmk_failed:
         problems.append("Checkmk-Versionssuche bzw. -Download fehlgeschlagen (download.checkmk.com erreichbar? "
                         "Zugangsdaten?)")
+    if not lab_ok:
+        problems.append("Labortest fehlgeschlagen (eigene Meldung mit Details)")
     hints = [f"{n}: nicht erreichbar – Paketliste/Version nicht aktualisiert" for n in unreachable]
     if problems or hints:
         nt.report("repo-sync", not problems, [], problems + hints + [f"Log: {log.path}"], manual)
@@ -728,27 +742,175 @@ def updates_menu(ctx):
 
 
 def lab_menu(ctx):
+    from .labtest import last_tests
     while True:
-        on = bool(ctx.cfg.get("lab", {}).get("enabled"))
-        info = [f"Labormodus: {red('EINGESCHALTET') if on else 'aus'}",
-                dim("Nur fuer Testumgebungen: setzt Sites und OS-Pakete absichtlich auf einen alten Stand,"),
-                dim("damit Repo-Sync und Wartungsfenster zeigen koennen, dass sie alles wieder aktualisieren.")]
-        items = [("1", "Labormodus ausschalten" if on else "Labormodus einschalten")]
+        cfg = ctx.cfg
+        on = bool(cfg.get("lab", {}).get("enabled"))
+        lt = cfg["labtest"]
+        labs = cfg.get("lab_systems", [])
+        tests = last_tests(1)
+        info = [f"Labor-Systeme: {len(labs)}" + (f" ({', '.join(t['name'] for t in labs)})" if labs else
+                                                  yellow(" – noch keins angelegt (1)")),
+                f"Labortest nach dem Repo-Sync: {green('automatisch') if lt.get('auto', True) else yellow('aus')}"
+                f"   Ruecksetzen auf Produktivstand: {'ja' if lt.get('reset', True) else 'nein'}",
+                "Letzter Test: " + (f"{tests[0]['time'][:16].replace('T', ' ')} {tests[0]['what']} – "
+                                    f"{green('bestanden') if tests[0].get('ok') else red('fehlgeschlagen')}"
+                                    if tests else "–"),
+                f"Labormodus (Kunden-Testsysteme zuruecksetzen): {red('EINGESCHALTET') if on else 'aus'}"]
+        items = [("1", "Labor-Systeme verwalten (neu, bearbeiten, vorbereiten, testen)"),
+                 ("2", "Labortest jetzt starten"),
+                 ("3", "Labortest-Einstellungen"),
+                 ("4", "Labormodus ausschalten" if on else "Labormodus einschalten (nur Testumgebung)")]
         if on:
-            items.append(("2", "Testsysteme zuruecksetzen (Systeme, Checkmk-Version, OS-Pakete waehlen)"))
+            items.append(("5", "Testsysteme zuruecksetzen (Systeme, Checkmk-Version, OS-Pakete waehlen)"))
         k = menu("Labor", items, info=info)
         if k is None:
             return
         if k == "1":
-            if not on and not ask_yes(red("Labormodus nur in einer TESTUMGEBUNG einschalten. Wirklich einschalten?"), False):
+            lab_systems_menu(ctx)
+        elif k == "2":
+            labtest_dialog(ctx)
+        elif k == "3":
+            _edit_labtest(ctx)
+        elif k == "4":
+            if not on and not ask_yes(red("Labormodus nur in einer TESTUMGEBUNG einschalten. Damit lassen sich auch "
+                                          "Kunden-Sites zuruecksetzen. Wirklich einschalten?"), False):
                 continue
-            ctx.cfg.setdefault("lab", {})["enabled"] = not on
+            cfg.setdefault("lab", {})["enabled"] = not on
             ctx.save()
             print(green("  Labormodus eingeschaltet – in der Weboberflaeche erscheint jetzt 'Labor'.") if not on
                   else green("  Labormodus ausgeschaltet."))
             pause()
-        elif k == "2" and on:
+        elif k == "5" and on:
             lab_dialog(ctx)
+
+
+def lab_systems_menu(ctx):
+    from .labtest import overview
+    while True:
+        rows = overview(ctx.cfg)
+        header("Labor-Systeme")
+        print(dim("  Labor-Systeme bekommen alles aus dem Test-Repo und werden nur beim Labortest aktualisiert –"))
+        print(dim("  nie im Wartungsfenster. Je Betriebssystem der Kunden ein Labor-System (mit Site) ist ideal."))
+        table(["Nr", "Name", "Adresse", "Site", "Betriebssystem", "Checkmk", "Status"],
+              [[i, r["name"], r["host"], r["site"] or "–", r["label"] or dim("nicht erfasst"), r["checkmk"] or "–",
+                green("aktiv") if r["enabled"] else yellow("deaktiviert")] for i, r in enumerate(rows, 1)])
+        labs = ctx.cfg.get("lab_systems", [])
+        print(f"\n  {bold('n')}) Neues Labor-System" + (f"   {bold('1-' + str(len(labs)))}) auswaehlen" if labs else "")
+              + f"   {bold('0')}) Zurueck")
+        k = ask("Auswahl", validate=lambda x: None if x.lower() in ("n", "0") or
+                (x.isdigit() and 1 <= int(x) <= len(labs)) else "Ungueltige Auswahl").lower()
+        if k == "0":
+            return
+        if k == "n":
+            t = setup.edit_lab(ctx.cfg)
+            ctx.save()
+            print(green(f"Labor-System {t['name']} angelegt."))
+            from . import onboarding
+            onboarding.forget(t["name"])
+            if ask_yes("Jetzt vorbereiten und testen (svc-update, Schluessel des Test-Repos, Verbindung)?", True):
+                if onboarding.onboard_target(ctx, t, "Labor"):
+                    print(green(f"\nLabor-System {t['name']} ist eingerichtet."))
+            else:
+                print(dim(f"  Spaeter: Menue l -> 1 -> {t['name']} -> 4 (Vorbereiten)."))
+            pause()
+        else:
+            lab_system_menu(ctx, labs[int(k) - 1])
+
+
+def lab_system_menu(ctx, t):
+    while True:
+        info = [f"{bold(t['name'])}  {t['host']}  Site: {t.get('site') or '–'}"
+                + (f"  REST-API: {t['api_url']}" if t.get("api_url") else ""),
+                f"Status: {'aktiv' if t.get('enabled', True) else 'deaktiviert'}"
+                + (f"   Notiz: {t['notes']}" if t.get("notes") else "")]
+        k = menu(f"Labor-System {t['name']}", [
+            ("1", "Bearbeiten"),
+            ("2", "Deaktivieren" if t.get("enabled", True) else "Aktivieren"),
+            ("3", "Verbindung testen (Vorpruefung)"),
+            ("4", "Vorbereiten (Skript erzeugen / automatisch ausfuehren)"),
+            ("5", "System erfassen (OS, Pakete, Checkmk)"),
+            ("9", "Loeschen"),
+        ], info=info)
+        if k is None:
+            return
+        tt = dict(t, role="labor")
+        if k == "1":
+            before = (t["host"], t.get("ssh_port"), t.get("jumphost"))
+            setup.edit_lab(ctx.cfg, t)
+            ctx.save()
+            if before != (t["host"], t.get("ssh_port"), t.get("jumphost")):
+                from . import onboarding
+                onboarding.forget(t["name"])
+        elif k == "2":
+            t["enabled"] = not t.get("enabled", True)
+            ctx.save()
+        elif k == "3":
+            _run_logged(ctx, None, lambda log, r, a, rp, u: u.check_all([t["name"]]))
+        elif k == "4":
+            prepare_dialog(ctx, tt)
+        elif k == "5":
+            _run_logged(ctx, None, lambda log, r, a, rp, u: u.inventory_all([t["name"]], pending=True))
+        elif k == "9":
+            if ask_yes(f"Labor-System {t['name']} wirklich loeschen (nur aus der Konfiguration)?", False):
+                ctx.cfg["lab_systems"].remove(t)
+                ctx.save()
+                from . import onboarding
+                onboarding.forget(t["name"])
+                return
+
+
+def labtest_dialog(ctx):
+    from .labtest import LabTest
+    from .release import STATUS, data
+    if not ctx.cfg.get("lab_systems"):
+        print(yellow("  Noch kein Labor-System angelegt (Menue l -> 1)."))
+        pause()
+        return
+    kind = ask_choice("Was testen?", [("offen", "alles Offene (wie nach dem Repo-Sync)"),
+                                      ("checkmk", "eine Checkmk-Version"), ("os", "einen OS-Stand")], "offen")
+    if kind == "offen":
+        _run_logged(ctx, "labortest", lambda lg, r, a, rp, u: LabTest(u).run_open(),
+                    "Labortest starten? Die Labor-Systeme werden dabei aktualisiert (ggf. Neustart).")
+        return
+    d = data()
+    if kind == "checkmk":
+        cands = sorted([e for e in d["checkmk"].values() if e.get("in_test", True) and e.get("status") != "geloescht"
+                        and e["edition"] == ctx.cfg["checkmk"]["edition"]], key=lambda e: vparse(e["version"]))
+        if not cands:
+            print(dim("  Keine Checkmk-Version im Test-Repo."))
+            pause()
+            return
+        table(["Nr", "Version", "Status"], [[i, e["version"], STATUS.get(e["status"], e["status"])]
+                                           for i, e in enumerate(cands, 1)])
+        n = ask("Nummer (Enter = abbrechen)", "", required=False,
+                validate=lambda x: None if x.isdigit() and 1 <= int(x) <= len(cands) else "Nummer")
+        if not n:
+            return
+        e = cands[int(n) - 1]
+        reset = ask_yes("Labor-Site vorher auf den Produktivstand zuruecksetzen?", ctx.cfg["labtest"].get("reset", True))
+        _run_logged(ctx, "labortest", lambda lg, r, a, rp, u: LabTest(u).checkmk(e["version"], e["edition"], reset)
+                    is not False, f"Checkmk {e['version']} jetzt im Labor testen?")
+    else:
+        p = _choose_profile(Ctx(ctx.cfg).tools()[3])
+        if not p:
+            return
+        _run_logged(ctx, "labortest", lambda lg, r, a, rp, u: LabTest(u).os(p["id"]) is not False,
+                    f"Aktuellen Stand von {p['id']} im Test-Repo jetzt im Labor testen (ggf. Neustart)?")
+
+
+def _edit_labtest(ctx):
+    lt = ctx.cfg["labtest"]
+    lt["auto"] = ask_yes("Neue Staende nach dem Repo-Sync automatisch im Labor testen?", lt.get("auto", True))
+    lt["checkmk"] = ask_yes("  Checkmk-Versionen testen?", lt.get("checkmk", True))
+    lt["major"] = ask_yes("  Auch neue Checkmk-Major-Versionen testen (Freigabe bleibt trotzdem manuell)?",
+                          lt.get("major", True))
+    lt["os"] = ask_yes("  OS-Staende testen?", lt.get("os", True))
+    lt["reset"] = ask_yes("Labor-Site vor dem Checkmk-Test auf den Produktivstand zuruecksetzen (empfohlen)?",
+                          lt.get("reset", True))
+    lt["web_check"] = ask_yes("Nach dem Update pruefen, ob die Weboberflaeche der Site antwortet?",
+                              lt.get("web_check", True))
+    ctx.save()
 
 
 def lab_dialog(ctx):
@@ -846,6 +1008,7 @@ def notify_menu(ctx):
             ("4", "Checkmk: Status-Services einrichten (Local Check)"),
             ("5", "Checkmk: aktuelle Ausgabe anzeigen"),
             ("6", "Checkmk: Status-Services entfernen"),
+            ("7", "Meldungen: neue Staende, Labortest, Erinnerung, neue OS-Major-Version"),
         ], info=info)
         if k is None:
             return
@@ -882,6 +1045,26 @@ def notify_menu(ctx):
                 st = line.split(" ", 1)[0]
                 print({"0": green, "1": yellow, "2": red}.get(st, str)(f"  {line}"))
             pause()
+        elif k == "7":
+            print(dim("  Diese Meldungen kommen sofort und unabhaengig von 'nur bei Problemen'."))
+            n["new_versions"] = ask_yes("Neue Checkmk-Versionen und OS-Staende im Test-Repo melden?",
+                                        n.get("new_versions", True))
+            n["test_results"] = ask_yes("Ergebnis jedes Labortests melden?", n.get("test_results", True))
+            n["remind_days"] = ask_int("Erinnern, wenn eine Freigabe so viele Tage wartet (0 = nie)",
+                                       int(n.get("remind_days", 3)), 0, 60)
+            n["os_major"] = ask_yes("Melden, wenn es fuer ein System eine neue OS-Major-Version gibt?",
+                                    n.get("os_major", True))
+            from .osprofiles import OS_LATEST
+            cur = dict(OS_LATEST, **(n.get("os_latest") or {}))
+            print(dim("  Neueste Major-Versionen: " + ", ".join(f"{k_}={v}" for k_, v in sorted(cur.items()))))
+            if ask_yes("Eine dieser Versionen anpassen (z. B. erst melden, wenn Checkmk sie unterstuetzt)?", False):
+                did = ask("Distribution (ID aus /etc/os-release, z. B. ubuntu)", validate=lambda x: None if x else "?")
+                ver = ask("Neueste Major-Version (leer = Standard)", "", required=False)
+                if ver:
+                    n.setdefault("os_latest", {})[did] = ver
+                else:
+                    n.setdefault("os_latest", {}).pop(did, None)
+            ctx.save()
         elif k == "6":
             run(["sudo", "rm", "-f", LOCAL_CHECK_PATH], interactive=True)
             n["checkmk_localcheck"] = False
@@ -1083,6 +1266,7 @@ def releases_menu(ctx):
             ("6", "Regeln: manuell / nach Test / ungetestet, Wartezeit"),
             ("7", "Aufbewahrung je Repo (Anzahl, Hoechstalter)"),
             ("8", "Automatische Freigabe jetzt pruefen"),
+            ("9", "Labortest starten"),
         ], info=info)
         if k is None:
             return
@@ -1192,6 +1376,8 @@ def releases_menu(ctx):
         elif k == "8":
             _run_logged(ctx, "freigabe", lambda lg, r, a, rp, u: (Releases(rp).migrate() and
                                                                  (Releases(rp).auto_release() or True)))
+        elif k == "9":
+            labtest_dialog(ctx)
 
 
 OPEN_ST = ("neu", "test_ok", "test_fehler", "im_test")
@@ -1259,7 +1445,7 @@ def _main_choice(ctx, info, n_open=0):
         (None, None),
         ("b", "Benachrichtigungen (Teams, Checkmk)"),
         ("w", "Weboberflaeche (ein/aus, Benutzer, HTTPS)"),
-        ("l", "Labor: Testsysteme auf alten Stand zuruecksetzen" + (red("  [AN]") if ctx.cfg.get("lab", {}).get("enabled") else "")),
+        ("l", "Labor: Labor-Systeme, Labortest" + (red("  [Labormodus AN]") if ctx.cfg.get("lab", {}).get("enabled") else "")),
         ("t", f"Testmodus (Dry-Run) {'ausschalten' if ctx.dry else 'einschalten'}"),
         ("h", "Hilfe"),
         *([] if n_open else [("e", dim("Einrichtung / Checkliste"))]),
