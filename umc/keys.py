@@ -1,12 +1,12 @@
-"""Signierschluessel der beiden Repos.
+"""Signierschlüssel der beiden Repos.
 
   Freigabe-Repo (Repo 2)  repo.gpg_key        – dem vertrauen Kunden und Master
   Test-Repo     (Repo 1)  repo.test_gpg_key   – dem vertrauen nur Labor-Systeme und Systeme im Kanal "Sofort"
 
-Neue Schluessel bekommen eine zufaellige Passphrase, die im Secrets-Verzeichnis liegt (Rechte 600):
+Neue Schlüssel bekommen eine zufällige Passphrase, die im Secrets-Verzeichnis liegt (Rechte 600):
   <secrets>/repo-key-passphrase   (Freigabe)
   <secrets>/test-key-passphrase   (Test)
-Ein Freigabe-Schluessel aus einer Version vor 0.4.7 hat keine Passphrase und bleibt so (sonst muessten alle
+Ein Freigabe-Schlüssel aus einer Version vor 0.4.7 hat keine Passphrase und bleibt so (sonst müssten alle
 Systeme neu vorbereitet werden); 'updatemanager-checkmk release-key new' ersetzt ihn bei Bedarf.
 """
 import os
@@ -53,7 +53,7 @@ def have_secret(cfg, kind):
 
 
 def create(cfg, kind, log):
-    """Neuen Schluessel mit zufaelliger Passphrase anlegen und eintragen. Liefert den Fingerabdruck."""
+    """Neuen Schlüssel mit zufälliger Passphrase anlegen und eintragen. Liefert den Fingerabdruck."""
     SECRETS_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(SECRETS_DIR, 0o700)
     pf = PASS_FILE[kind]
@@ -69,11 +69,11 @@ def create(cfg, kind, log):
                         "--quick-gen-key", uid, "rsa4096", "sign", "never"], capture_output=True, timeout=600)
     match = [k for k in secret_keys() if k["fpr"] not in before and k["uid"] == uid]
     if r.returncode or len(match) != 1:
-        log.err(f"Schluessel fuer das {kind}-Repo konnte nicht erzeugt werden: "
+        log.err(f"Schlüssel für das {kind}-Repo konnte nicht erzeugt werden: "
                 + r.stderr.decode(errors="replace")[-200:])
         return None
     cfg["repo"][KEY_SETTING[kind]] = match[-1]["fpr"]
-    log.ok(f"Neuer Signierschluessel fuer das {'Freigabe' if kind == PROD else 'Test'}-Repo: {match[-1]['fpr']}")
+    log.ok(f"Neuer Signierschlüssel für das {'Freigabe' if kind == PROD else 'Test'}-Repo: {match[-1]['fpr']}")
     return match[-1]["fpr"]
 
 
@@ -95,7 +95,7 @@ def aptly_args(cfg, kind):
 
 
 def gpg_sign_args(cfg, kind):
-    """Argumente fuer gpg --detach-sign mit dem Schluessel des Repos."""
+    """Argumente für gpg --detach-sign mit dem Schlüssel des Repos."""
     a = ["gpg", "--batch", "--yes", "-u", fpr(cfg, kind)]
     pf = passphrase_file(kind)
     if pf:
@@ -113,7 +113,7 @@ def sign_file(cfg, kind, path, log=None):
 
 
 def export(cfg, kinds, armor=True):
-    """Oeffentliche Schluessel exportieren (armored Text oder binaere Bytes)."""
+    """Öffentliche Schlüssel exportieren (armored Text oder binäre Bytes)."""
     fprs = [fpr(cfg, k) for k in kinds if fpr(cfg, k)]
     if not fprs:
         return b"" if not armor else ""
@@ -125,7 +125,7 @@ def export(cfg, kinds, armor=True):
 
 
 def verify_detached(cfg, kind, path):
-    """Pruefen, ob <datei>.asc eine gueltige Signatur des Repo-Schluessels ist."""
+    """Prüfen, ob <datei>.asc eine gültige Signatur des Repo-Schlüssels ist."""
     k = fpr(cfg, kind)
     sig = Path(f"{path}.asc")
     if not k or not sig.exists():

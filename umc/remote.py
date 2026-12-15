@@ -30,7 +30,7 @@ class Remote:
         return a
 
     def run(self, t, cmd, *, tunnel=False, mutating=True, quiet=False, timeout=None):
-        """Befehl auf dem Zielsystem ausfuehren (Ausgabe wird mitprotokolliert)."""
+        """Befehl auf dem Zielsystem ausführen (Ausgabe wird mitprotokolliert)."""
         if self.dry and mutating:
             self.log.info(dim(f"[DRY-RUN] {t['name']}{' (Tunnel)' if tunnel else ''}: {cmd}"))
             return 0, ""
@@ -38,7 +38,7 @@ class Remote:
                    prefix=f"  [{t['name']}] ", timeout=timeout)
 
     def out(self, t, cmd, tunnel=False, timeout=60):
-        """Nur lesender Befehl, Ausgabe wird zurueckgegeben (auch im Dry-Run ausgefuehrt)."""
+        """Nur lesender Befehl, Ausgabe wird zurückgegeben (auch im Dry-Run ausgeführt)."""
         rc, o = self.run(t, cmd, tunnel=tunnel, mutating=False, quiet=True, timeout=timeout)
         return rc, o.strip()
 

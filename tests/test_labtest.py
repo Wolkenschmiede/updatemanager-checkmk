@@ -1,4 +1,4 @@
-"""Tests Etappe 3: Labor-Systeme, Labortest, Meldungen (neue Staende, Erinnerung, OS-Major), Local Check."""
+"""Tests Etappe 3: Labor-Systeme, Labortest, Meldungen (neue Stände, Erinnerung, OS-Major), Local Check."""
 import datetime as dt
 import io
 import unittest
@@ -262,7 +262,7 @@ class CheckmkLabTest(unittest.TestCase):
         self.assertTrue(e["test"]["ok"])
         self.assertEqual(e["test"]["by"], "labortest")
         self.assertEqual(e["test"]["systems"][0]["name"], "labor1")
-        self.assertIn("Weboberflaeche antwortet", e["test"]["comment"])
+        self.assertIn("Weboberfläche antwortet", e["test"]["comment"])
         self.assertIn(("update", "labor1", "2.5.0p2"), upd.calls)
         self.assertTrue(any("omd backup -N labor" in r and "/basis/labor_2.5.0p1_" in r for r in upd.remote.runs))
         self.assertEqual([h["event"] for h in e["history"]][-2:], ["im_test", "test_ok"])
@@ -276,7 +276,7 @@ class CheckmkLabTest(unittest.TestCase):
         add_cmk("2.5.0p3")
         with mock.patch.object(Lab, "checkmk_back", back):
             self.assertTrue(LabTest(upd).checkmk("2.5.0p3"))
-        self.assertIn("auf 2.5.0p1 zurueckgesetzt", entry("2.5.0p3")["test"]["comment"])
+        self.assertIn("auf 2.5.0p1 zurückgesetzt", entry("2.5.0p3")["test"]["comment"])
         self.assertEqual(upd.ver["labor1"], "2.5.0p3")
 
     def test_without_reset_lab_on_same_version_is_not_testable(self):
@@ -284,7 +284,7 @@ class CheckmkLabTest(unittest.TestCase):
         self.assertIsNone(LabTest(upd).checkmk("2.5.0p2", reset=False))
         e = entry("2.5.0p2")
         self.assertEqual(e["status"], "neu")
-        self.assertIn("Ruecksetzen ist ausgeschaltet", e["abort"]["reason"])
+        self.assertIn("Rücksetzen ist ausgeschaltet", e["abort"]["reason"])
         self.assertFalse(upd.calls)
 
     def test_older_lab_is_brought_to_production_first(self):
@@ -303,7 +303,7 @@ class CheckmkLabTest(unittest.TestCase):
         upd2 = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
         upd2.remote.web = "000"
         self.assertFalse(LabTest(upd2).checkmk("2.5.0p2"))
-        self.assertIn("Weboberflaeche antwortet nicht", entry("2.5.0p2")["test"]["comment"])
+        self.assertIn("Weboberfläche antwortet nicht", entry("2.5.0p2")["test"]["comment"])
         upd3 = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
         upd3.remote.omd_rc = 1
         self.assertFalse(LabTest(upd3).checkmk("2.5.0p2"))

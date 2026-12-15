@@ -66,7 +66,7 @@ class CheckmkAPI:
         if not host or not self.configured:
             return False
         if self.dry:
-            self.log.info(dim(f"[DRY-RUN] Downtime fuer {host} ({minutes} min): {comment}"))
+            self.log.info(dim(f"[DRY-RUN] Downtime für {host} ({minutes} min): {comment}"))
             return True
         start = now()
         end = start + datetime.timedelta(minutes=minutes)
@@ -78,9 +78,9 @@ class CheckmkAPI:
             "comment": comment,
         })
         if st in (200, 204):
-            self.log.info(f"  Downtime fuer {host} gesetzt ({minutes} min)")
+            self.log.info(f"  Downtime für {host} gesetzt ({minutes} min)")
             return True
-        self.log.warn(f"  Downtime fuer {host} fehlgeschlagen – {self._why(st, d)}")
+        self.log.warn(f"  Downtime für {host} fehlgeschlagen – {self._why(st, d)}")
         return False
 
     def remove_downtimes(self, host, prefix=COMMENT):
@@ -88,7 +88,7 @@ class CheckmkAPI:
         if not host or not self.configured:
             return 0
         if self.dry:
-            self.log.info(dim(f"[DRY-RUN] Downtime fuer {host} entfernen"))
+            self.log.info(dim(f"[DRY-RUN] Downtime für {host} entfernen"))
             return 0
         q = urllib.parse.urlencode({"host_name": host})
         st, d = self._req("GET", f"/domain-types/downtime/collections/all?{q}")
@@ -109,5 +109,5 @@ class CheckmkAPI:
             else:
                 self.log.warn(f"  Downtime {v.get('id')} nicht entfernt – {self._why(st2, d2)}")
         if n:
-            self.log.info(f"  Downtime fuer {host} entfernt")
+            self.log.info(f"  Downtime für {host} entfernt")
         return n

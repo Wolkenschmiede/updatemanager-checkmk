@@ -95,7 +95,7 @@ class Log:
 # ---------------------------------------------------------------- Prozesse
 def run(args, log=None, *, mutating=True, dry_run=False, quiet=False, prefix="",
         timeout=None, interactive=False, on_line=None, cwd=None):
-    """Fuehrt einen Befehl aus. Liefert (returncode, ausgabe).
+    """Führt einen Befehl aus. Liefert (returncode, ausgabe).
 
     mutating=True + dry_run  -> Befehl wird nur angezeigt.
     interactive=True         -> Ein-/Ausgabe direkt am Terminal (z. B. sudo-Passwort).
@@ -163,14 +163,14 @@ def update_state(fn):
 
 
 def record(host, kind, ok, msg, **extra):
-    """Merkt sich das Ergebnis eines Laufs pro Host (fuer die Status-Uebersicht)."""
+    """Merkt sich das Ergebnis eines Laufs pro Host (für die Status-Übersicht)."""
     entry = {"time": now().isoformat(timespec="seconds"), "ok": ok, "msg": msg, **extra}
     update_state(lambda st: st.setdefault("hosts", {}).setdefault(host, {}).update({kind: entry}))
 
 
 @contextmanager
 def run_lock(name="run", wait=0, log=None):
-    """Verhindert, dass zwei Update-/Sync-Laeufe gleichzeitig laufen.
+    """Verhindert, dass zwei Update-/Sync-Läufe gleichzeitig laufen.
     wait > 0: bis zu so viele Sekunden warten, bis der andere Lauf fertig ist (Zeitplan)."""
     import time as _t
     STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -183,7 +183,7 @@ def run_lock(name="run", wait=0, log=None):
         except BlockingIOError:
             if _t.time() >= deadline:
                 fh.close()
-                raise RuntimeError("Es laeuft bereits ein anderer Update- oder Sync-Vorgang.")
+                raise RuntimeError("Es läuft bereits ein anderer Update- oder Sync-Vorgang.")
             if log and not told:
                 log.info("Ein anderer Lauf (z. B. Repo-Sync) ist noch aktiv – warte, bis er fertig ist ...")
                 told = True
@@ -243,7 +243,7 @@ def parse_weekdays(s):
         if d not in days:
             days.append(d)
     if not days:
-        raise ValueError("Mindestens ein Wochentag noetig")
+        raise ValueError("Mindestens ein Wochentag nötig")
     return sorted(days, key=WEEKDAYS.index)
 
 
@@ -263,7 +263,7 @@ def tznow(tz):
 
 
 def window_info(sched, at=None):
-    """(im_fenster, minuten_bis_ende) fuer den aktuellen Zeitpunkt."""
+    """(im_fenster, minuten_bis_ende) für den aktuellen Zeitpunkt."""
     at = at or tznow(sched.get("timezone", "Europe/Berlin"))
     days = parse_weekdays(sched["weekdays"])
     sh, sm = map(int, sched["start"].split(":"))

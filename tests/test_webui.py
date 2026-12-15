@@ -1,4 +1,4 @@
-"""Tests Etappe 4: Weboberflaeche – Freigabe-Laeufe, Regeln, Labor-Systeme, Upload und Export-Download."""
+"""Tests Etappe 4: Weboberfläche – Freigabe-Läufe, Regeln, Labor-Systeme, Upload und Export-Download."""
 import http.client
 import json
 import shutil
@@ -139,7 +139,7 @@ class ViewTest(unittest.TestCase):
 
 
 class HttpTest(unittest.TestCase):
-    """Echter Server: Upload in Bloecken, Export herunterladen und loeschen, Labor-System anlegen."""
+    """Echter Server: Upload in Blöcken, Export herunterladen und löschen, Labor-System anlegen."""
 
     @classmethod
     def setUpClass(cls):

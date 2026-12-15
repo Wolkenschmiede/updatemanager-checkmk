@@ -10,82 +10,84 @@ from .ui import Abort
 
 USAGE = """Aufruf: updatemanager-checkmk [Befehl] [Optionen]
 
-Ohne Befehl startet das Menue (beim ersten Start der Einrichtungsassistent).
+Ohne Befehl startet das Menü (beim ersten Start der Einrichtungsassistent).
 
 Erste Einrichtung (alles in einem Durchgang):
   updatemanager-checkmk  ->  Assistent fragt Einstellungen ab und erledigt danach der Reihe nach:
-  Update-Server einrichten, REST-API pruefen, Master und Kunden vorbereiten (Admin-Login der VMs),
-  Repo synchronisieren, Verbindung testen, Zeitplan aktivieren. Was uebersprungen wurde, steht im
-  Hauptmenue unter 'e' (Checkliste) und laesst sich dort nachholen.
+  Update-Server einrichten, REST-API prüfen, Master und Kunden vorbereiten (Admin-Login der VMs),
+  Repo synchronisieren, Verbindung testen, Zeitplan aktivieren. Was übersprungen wurde, steht im
+  Hauptmenü unter 'e' (Checkliste) und lässt sich dort nachholen.
 
-Spaeter erweitern:
-  Neuer Kunde     Menue 2 -> n   (anlegen, vorbereiten, testen – in einem Durchgang)
-  Master aendern  Menue 3 -> 1   (danach 3 -> 4 vorbereiten, falls neue VM)
-  Was fehlt noch? updatemanager-checkmk checklist   bzw. Menue e
+Später erweitern:
+  Neuer Kunde     Menü 2 -> n   (anlegen, vorbereiten, testen – in einem Durchgang)
+  Labor-System    Menü 2 -> l   (Test-VM für den Labortest)
+  Master ändern  Menü 2 -> Master -> 1   (danach -> 4 vorbereiten, falls neue VM)
+  Was fehlt noch? updatemanager-checkmk checklist   bzw. Menü e
 
 Befehle:
   status                 Status-Uebersicht
-  check                  Vorpruefung aller Systeme (SSH, sudo, Zeit, Tunnel, Platz)
-  repo-sync              Checkmk-Versionen pruefen/laden + Ubuntu-Repo synchronisieren
+  check                  Vorprüfung aller Systeme (SSH, sudo, Zeit, Tunnel, Platz)
+  repo-sync              Checkmk-Versionen prüfen/laden + Ubuntu-Repo synchronisieren
   inventory              Systeme erfassen: OS, Version, offene Updates, Checkmk, Paketlisten
   update-os              OS-Updates (Kunden, danach Master)
   update-checkmk         Checkmk-Updates (Remote Sites, danach Master)
-  maintenance            Wartungslauf (laeuft nur im Wartungsfenster, ausser mit --force)
-  prepare NAME           Vorbereitungs-Skript fuer Kunde/Master NAME erzeugen
-  edition-switch EDITION alle Sites auf eine hoehere Edition umstellen (gleiche Version)
+  maintenance            Wartungslauf (läuft nur im Wartungsfenster, außer mit --force)
+  prepare NAME           Vorbereitungs-Skript für Kunde/Master NAME erzeugen
+  edition-switch EDITION alle Sites auf eine höhere Edition umstellen (gleiche Version)
   checkmk-check          beim Hersteller nach neuen Checkmk-Versionen suchen und laden
-  checkmk-fetch VERSION  bestimmte Checkmk-Version fuer alle Betriebssysteme ins Repo laden
-  checkmk-import DATEI   Checkmk-Paket von Hand aufnehmen (nur mit gueltiger Signatur; --profile ID);
+  checkmk-fetch VERSION  bestimmte Checkmk-Version für alle Betriebssysteme ins Repo laden
+  checkmk-import DATEI   Checkmk-Paket von Hand aufnehmen (nur mit gültiger Signatur; --profile ID);
                          --repo freigabe: selbst getestet -> direkt ins Freigabe-Repo (--kommentar TEXT)
-  verify-repo            Herstellersignaturen aller Pakete im Repo pruefen (Checkmk + rpm-Spiegel)
-  vendor-keys            Herstellerschluessel der rpm-Spiegel anzeigen; 'vendor-keys import PROFIL QUELLE'
-                         (https-Adresse oder Datei), 'vendor-keys reset PROFIL' (beim naechsten Sync neu laden)
+  verify-repo            Herstellersignaturen aller Pakete im Repo prüfen (Checkmk + rpm-Spiegel)
+  vendor-keys            Herstellerschlüssel der rpm-Spiegel anzeigen; 'vendor-keys import PROFIL QUELLE'
+                         (https-Adresse oder Datei), 'vendor-keys reset PROFIL' (beim nächsten Sync neu laden)
   checkmk-list           Checkmk-Pakete im Repo mit Nutzung anzeigen
-  checkmk-delete VERSION Checkmk-Paket aus dem Repo loeschen (--profile ID, --edition NAME)
-  checkmk-cleanup        Checkmk-Pakete loeschen, die keine Site mehr braucht
-  repo-cleanup           alte Repo-Staende (OS-Spiegel) aufraeumen
-  repo-rollback ID STAND aelteren Repo-Stand eines Betriebssystems veroeffentlichen
-  lab-systems            Labor-Systeme mit Betriebssystem und Checkmk-Version anzeigen (anlegen: Menue l -> 1)
-  labtest                alle offenen Staende im Labor testen (wie nach dem Repo-Sync)
+  checkmk-delete VERSION Checkmk-Paket aus dem Repo löschen (--profile ID, --edition NAME)
+  checkmk-cleanup        Checkmk-Pakete löschen, die keine Site mehr braucht
+  repo-cleanup           alte Repo-Staende (OS-Spiegel) aufräumen
+  repo-rollback ID STAND älteren Repo-Stand eines Betriebssystems veröffentlichen
+  lab-systems            Labor-Systeme mit Betriebssystem und Checkmk-Version anzeigen (anlegen: Menü 2 -> l)
+  labtest                alle offenen Stände im Labor testen (wie nach dem Repo-Sync)
   labtest checkmk VERSION        bestimmte Checkmk-Version im Labor testen (--ohne-reset: Labor-Site nicht
-                                 vorher auf den Produktivstand zuruecksetzen)
+                                 vorher auf den Produktivstand zurücksetzen)
   labtest os PROFIL [STAND]      OS-Stand im Labor testen (Standard: aktueller Stand im Test-Repo)
-  os-majors              Systeme, fuer die es eine neue OS-Major-Version gibt (kein automatisches Upgrade)
-  lab on|off|status      Labormodus (nur Testumgebung): Systeme auf alten Stand zuruecksetzen
-  lab-versions           aeltere Checkmk-Versionen des aktuellen Zweigs anzeigen
-  lab-rollback           Testsysteme zuruecksetzen: --checkmk VERSION, --os, --clear-repo, --only NAME
-  web on|off|status      Weboberflaeche ein-/ausschalten (siehe Hilfe)
-  web passwd [BENUTZER]  Benutzer fuer die Weboberflaeche anlegen / Passwort aendern
-  web tls                Zertifikat fuer HTTPS erzeugen
+  os-majors              Systeme, für die es eine neue OS-Major-Version gibt (kein automatisches Upgrade)
+  lab on|off|status      Labormodus (nur Testumgebung): Systeme auf alten Stand zurücksetzen
+  lab-versions           ältere Checkmk-Versionen des aktuellen Zweigs anzeigen
+  lab-rollback           Testsysteme zurücksetzen: --checkmk VERSION, --os, --clear-repo, --only NAME
+  web on|off|status      Weboberfläche ein-/ausschalten (siehe Hilfe)
+  web passwd [BENUTZER]  Benutzer für die Weboberfläche anlegen / Passwort ändern
+  web tls                Zertifikat für HTTPS erzeugen
   setup                  Einrichtungsassistent erneut starten (danach offene Schritte erledigen)
-  checklist              Einrichtungs-Checkliste anzeigen (Rueckgabewert 0 = alles erledigt)
+  checklist              Einrichtungs-Checkliste anzeigen (Rückgabewert 0 = alles erledigt)
   notify-test            Testnachricht an den Teams-Kanal senden
-  checkmk-localcheck     Status als Checkmk-Local-Check ausgeben (fuer den Agenten)
+  checkmk-localcheck     Status als Checkmk-Local-Check ausgeben (für den Agenten)
 
 Test-Repo (Repo 1) und Freigabe-Repo (Repo 2):
-  releases               Uebersicht: Inhalt beider Repos, Status, Freigabe-Regeln
+  todo                   Was wartet auf dich? (Freigaben, Fehler, offene Einrichtung) + nächstes Wartungsfenster
+  releases               Inhalt von Repo 1 (Test) und Repo 2 (Freigabe); --alle: auch ältere Stände, Verlauf
   release checkmk VERSION        Checkmk-Version freigeben (--ohne-test, --kommentar TEXT, --edition NAME)
   release os PROFIL [STAND]      OS-Stand freigeben (Standard: aktueller Stand im Test-Repo)
-  revoke checkmk VERSION         Freigabe zurueckziehen (Version verschwindet aus dem Freigabe-Repo)
-  revoke os PROFIL               Freigabe-Repo auf den vorherigen freigegebenen Stand zuruecksetzen
+  revoke checkmk VERSION         Freigabe zurückziehen (Version verschwindet aus dem Freigabe-Repo)
+  revoke os PROFIL               Freigabe-Repo auf den vorherigen freigegebenen Stand zurücksetzen
   test-result checkmk VERSION ok|fehler      Testergebnis von Hand eintragen (--kommentar TEXT)
   test-result os PROFIL STAND ok|fehler
-  auto-release           automatische Freigaben jetzt pruefen (laeuft sonst mit Repo-Sync und Wartungslauf)
+  auto-release           automatische Freigaben jetzt prüfen (läuft sonst mit Repo-Sync und Wartungslauf)
 
 Export und Import (Archiv mit signiertem Manifest):
   repo-export            Freigabe-Repo als Archiv nach <repo>/export/ (--repo test, --profile ID, --nur-checkmk,
                          --format tar|tar.gz; Standard tar.gz). Die letzten 5 Exporte bleiben.
-  repo-import DATEI      Archiv pruefen und uebernehmen: Signatur des Manifests, Pruefsummen, Herstellersignaturen;
+  repo-import DATEI      Archiv prüfen und übernehmen: Signatur des Manifests, Prüfsummen, Herstellersignaturen;
                          Ziel Test-Repo (--repo freigabe: direkt freigeben). --schluessel FINGERABDRUCK: Export
                          eines anderen Update-Servers (Fingerabdruck vorher abgleichen)
 
 Optionen:
   --only NAME[,NAME]     nur diese Kunden (bzw. den Master per Namen)
   --no-master            Master auslassen
-  --dry-run              Testmodus: zeigt, was passieren wuerde, aendert nichts
-  --force                maintenance auch ausserhalb des Wartungsfensters
+  --dry-run              Testmodus: zeigt, was passieren würde, ändert nichts
+  --force                maintenance auch außerhalb des Wartungsfensters
   -h                     diese Kurzhilfe
-  --help                 ausfuehrliche Hilfe (docs/HILFE.md)
+  --help                 ausführliche Hilfe (docs/HILFE.md)
   --version              Version anzeigen
 """
 
@@ -115,8 +117,8 @@ def _lab_cli(cfg, args):
         cfg.setdefault("lab", {})["enabled"] = sub == "on"
         config.save(cfg)
         if sub == "on":
-            print(red("Labormodus EINGESCHALTET – nur fuer Testumgebungen! Damit lassen sich Sites und Pakete "
-                      "auf alte Staende zuruecksetzen."))
+            print(red("Labormodus EINGESCHALTET – nur für Testumgebungen! Damit lassen sich Sites und Pakete "
+                      "auf alte Stände zurücksetzen."))
         else:
             print("Labormodus ausgeschaltet.")
         return 0
@@ -130,7 +132,7 @@ def _lab_rollback(cfg, upd, only, version, flags):
         print(red("Labormodus ist aus. Einschalten (nur Testumgebung!): updatemanager-checkmk lab on"))
         return False
     if not version and not flags["--os"] and not flags["--clear-repo"]:
-        print(red("Bitte angeben, was zurueckgesetzt wird: --checkmk VERSION und/oder --os (und optional --clear-repo)"))
+        print(red("Bitte angeben, was zurückgesetzt wird: --checkmk VERSION und/oder --os (und optional --clear-repo)"))
         return False
     return Lab(upd).rollback(only, version, flags["--os"], flags["--clear-repo"])
 
@@ -148,9 +150,9 @@ def _vendor_keys(cfg, args):
                 print(f"  Quelle      {src}")
             fprs = rpmsig.pinned(p["id"])
             for f in fprs:
-                print(f"  Schluessel  {f}")
+                print(f"  Schlüssel  {f}")
             if not fprs:
-                print("  Schluessel  noch nicht geladen (passiert beim naechsten Repo-Sync)")
+                print("  Schlüssel  noch nicht geladen (passiert beim nächsten Repo-Sync)")
         return 0
     if sub in ("import", "reset"):
         if len(args) < (3 if sub == "import" else 2):
@@ -162,16 +164,16 @@ def _vendor_keys(cfg, args):
             return 2
         if sub == "reset":
             rpmsig.reset_keys(p["id"])
-            print(f"{p['id']}: Schluessel entfernt – werden beim naechsten Repo-Sync neu geladen und festgehalten.")
+            print(f"{p['id']}: Schlüssel entfernt – werden beim nächsten Repo-Sync neu geladen und festgehalten.")
             return 0
         try:
             keys = rpmsig.split_keys(rpmsig._load_source(args[2]))
         except Exception as e:
-            print(red(f"Schluessel nicht lesbar: {e}"))
+            print(red(f"Schlüssel nicht lesbar: {e}"))
             return 1
         for fpr in keys:
             print(f"  Fingerabdruck {fpr}")
-        if interactive_yes("Diese(n) Schluessel als Herstellerschluessel fuer " + p["id"] + " aufnehmen?"):
+        if interactive_yes("Diese(n) Schlüssel als Herstellerschlüssel für " + p["id"] + " aufnehmen?"):
             rpmsig.store_keys(p["id"], keys, args[2], Log(), allow_new=True)
             print("Aufgenommen.")
             return 0
@@ -183,13 +185,28 @@ def _vendor_keys(cfg, args):
 
 def interactive_yes(question):
     if not sys.stdin.isatty():
-        print(red("Nur interaktiv moeglich (Fingerabdruck bestaetigen)."))
+        print(red("Nur interaktiv möglich (Fingerabdruck bestätigen)."))
         return False
     from .ui import ask_yes
     return ask_yes(question, False)
 
 
 def print_releases(cfg):
+    """Inhalt von Repo 1 (Test) und Repo 2 (Freigabe) untereinander, in Klartext."""
+    from .common import Log as _Log
+    from .menu import repo_lines
+    from .release import rules_text
+    from .repo import Repo
+    lines, _ = repo_lines(cfg, Repo(cfg, _Log(echo=False)))
+    print("\n".join(lines))
+    print("Regeln: " + rules_text(cfg))
+    print("Freigeben: Menü f, Weboberfläche -> Freigaben oder 'updatemanager-checkmk release checkmk VERSION'")
+    print("Alles mit Verlauf: updatemanager-checkmk releases --alle")
+    return 0
+
+
+def print_history(cfg):
+    """Alle Stände (auch ersetzte und archivierte) mit Status – für die Nachverfolgung."""
     from .common import Log as _Log
     from .release import Releases, MODES, fmt_snapshot, short_status, summary_text
     from .repo import Repo
@@ -197,26 +214,28 @@ def print_releases(cfg):
     ov = rel.overview()
     pol = ov["policy"]
     c = pol["checkmk"]
-    print(f"Checkmk – Freigabe: {MODES.get(c['mode'], c['mode'])}, Wartezeit {c.get('wait_days', 0)} Tag(e)"
+    print(f"Checkmk – Regel: {MODES.get(c['mode'], c['mode'])}, Wartezeit {c.get('wait_days', 0)} Tag(e)"
           + ("" if c.get("lab") else " (kein Labor-System mit Site)"))
     rows = [e for e in ov["checkmk"] if e["status"] != "geloescht"]
     if not rows:
-        print("  keine Checkmk-Versionen im Repo")
+        print("  keine Checkmk-Versionen")
     for e in rows:
-        where = ("Test+Freigabe" if e["status"] == "freigegeben" and e.get("in_test", True) else
-                 "Freigabe" if e["status"] == "freigegeben" else "Test" if e.get("in_test", True) else "–")
-        print(f"  {e['version']:<12} {e['edition']:<10} {where:<14} {short_status(e)}"
+        where = "Repo 2" if e["status"] == "freigegeben" else "Repo 1" if e.get("status") in (
+            "neu", "im_test", "test_ok", "test_fehler") and e.get("in_test", True) is not False else "–"
+        print(f"  {e['version']:<12} {e['edition']:<10} {where:<7} {short_status(e)}"
               + ("  [Major]" if e.get("major") else ""))
     for pid, lst in ov["os"].items():
         pp = pol.get(pid, {})
         cur = ov["current"].get(pid, {})
-        print(f"\n{pid} – Freigabe: {MODES.get(pp.get('mode'), pp.get('mode'))}, Wartezeit {pp.get('wait_days', 0)} "
+        print(f"\n{pid} – Regel: {MODES.get(pp.get('mode'), pp.get('mode'))}, Wartezeit {pp.get('wait_days', 0)} "
               f"Tag(e)" + ("" if pp.get("lab") else f", ohne Labor-System: {pp.get('ohne_labor')}"))
-        print(f"  Test-Repo: {fmt_snapshot(cur.get('test'))}   Freigabe-Repo: {fmt_snapshot(cur.get('freigabe'))}")
-        for e in [e for e in lst if e.get("status") != "geloescht"][:12]:
-            mark = ("*F" if e["snapshot"] == cur.get("freigabe") else "  ") + ("*T" if e["snapshot"] == cur.get("test") else "  ")
-            print(f"  {mark} {e['snapshot']:<34} {short_status(e)}  {summary_text(e)}")
-    print("\n*F = aktuell im Freigabe-Repo, *T = aktuell im Test-Repo")
+        print(f"  Repo 1: {fmt_snapshot(cur.get('test')) if cur.get('test') else 'leer'}   "
+              f"Repo 2: {fmt_snapshot(cur.get('freigabe'))}")
+        for e in [e for e in lst if e.get("status") != "geloescht"][:15]:
+            mark = ("R2" if e["snapshot"] == cur.get("freigabe") else "  ") + \
+                (" R1" if e["snapshot"] == cur.get("test") else "   ")
+            print(f"  {mark} {fmt_snapshot(e['snapshot']):<17} {short_status(e)}  {summary_text(e)}")
+    print("\nR1 / R2 = aktuell in Repo 1 bzw. Repo 2")
     return 0
 
 
@@ -291,11 +310,24 @@ def _labtest(upd, args, flags):
     return r is not False and r is not None
 
 
+def print_todo(cfg):
+    """Was auf dich wartet und wann das nächste Wartungsfenster ist (Rückgabewert 1 bei Fehlern)."""
+    from .overview import next_run_text, todo
+    items = todo(cfg)
+    if not items:
+        print("Nichts wartet auf dich.")
+    for it in items:
+        sym = {"bad": "FEHLER ", "warn": "TODO   ", "info": "INFO   "}[it["level"]]
+        print(f"{sym}{it['text']}" + (f"\n       {it['hint']}" if it.get("hint") else ""))
+    print(f"Nächstes Wartungsfenster: {next_run_text(cfg)}")
+    return 1 if any(i["level"] == "bad" for i in items) else 0
+
+
 def print_lab_systems(cfg):
     from .labtest import last_tests, overview
     rows = overview(cfg)
     if not rows:
-        print("Keine Labor-Systeme. Anlegen: Menue l -> 1 (oder Weboberflaeche).")
+        print("Keine Labor-Systeme. Anlegen: Menü 2 -> l (oder Weboberfläche -> Systeme).")
     for r in rows:
         print(f"{r['name']:<18} {r['host']:<18} Site {r['site'] or '–':<10} {r['label'] or 'noch nicht erfasst':<28} "
               f"Checkmk {r['checkmk'] or '–'}" + ("" if r["enabled"] else "  (deaktiviert)"))
@@ -313,12 +345,12 @@ def print_os_majors(cfg):
     found = os_major_check(cfg, Log(echo=False), dry_run=True)
     if not found:
         print("Alle Kunden und der Master laufen auf der neuesten OS-Major-Version (laut Tabelle; "
-              "anpassbar ueber notify.os_latest).")
+              "anpassbar über notify.os_latest).")
     for n, f in sorted(found.items()):
         print(f"{n:<20} {f['label']:<32} -> {f['os_id']} {f['latest']}")
     st = (load_state().get("os_majors") or {}).get("time")
     if st:
-        print(f"\nZuletzt beim Repo-Sync geprueft: {st[:16].replace('T', ' ')}")
+        print(f"\nZuletzt beim Repo-Sync geprüft: {st[:16].replace('T', ' ')}")
     return 0
 
 
@@ -365,7 +397,7 @@ def _checkmk_delete(cfg, repo, ver, profile=None, edition=None):
 
 
 def _rollback(repo, pid, snap):
-    """Freigabe-Repo auf einen frueher freigegebenen Stand setzen (ungetestete Staende: 'release os')."""
+    """Freigabe-Repo auf einen früher freigegebenen Stand setzen (ungetestete Stände: 'release os')."""
     from .release import data
     p = repo.profile(pid)
     if not p or snap not in repo.snapshots(p, "test") + repo.snapshots(p, "freigabe"):
@@ -373,7 +405,7 @@ def _rollback(repo, pid, snap):
         return False
     e = data()["os"].get(pid, {}).get(snap) or {}
     if not (e.get("release") or e.get("status") in ("freigegeben", "zurueckgezogen", "archiviert")):
-        print(red(f"{snap} war nie freigegeben – dafuer 'updatemanager-checkmk release os {pid} {snap}' verwenden"))
+        print(red(f"{snap} war nie freigegeben – dafür 'updatemanager-checkmk release os {pid} {snap}' verwenden"))
         return False
     return repo.rollback(p, snap)
 
@@ -440,7 +472,9 @@ def main(argv):
         if cmd == "vendor-keys":
             return _vendor_keys(cfg, args[1:])
         if cmd == "releases":
-            return print_releases(cfg)
+            return print_history(cfg) if "--alle" in argv else print_releases(cfg)
+        if cmd == "todo":
+            return print_todo(cfg)
         if cmd == "lab-systems":
             return print_lab_systems(cfg)
         if cmd == "os-majors":
@@ -452,7 +486,7 @@ def main(argv):
             from .common import load_state
             cur = (load_state().get("inventory", {}).get(cfg["master"].get("name"), {}) or {}).get("checkmk")
             vs = Lab(upd).older_versions(vbase(cur or ""))
-            print(f"Master: {vbase(cur or '') or 'unbekannt'}  –  aeltere Versionen ({cfg['checkmk']['edition']}):")
+            print(f"Master: {vbase(cur or '') or 'unbekannt'}  –  ältere Versionen ({cfg['checkmk']['edition']}):")
             print("  " + (", ".join(vs) or "keine gefunden"))
             return 0
         if cmd == "web":

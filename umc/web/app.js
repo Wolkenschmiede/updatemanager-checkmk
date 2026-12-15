@@ -570,7 +570,7 @@ async function editSystem(s, isMaster, isLab) {
   if (ok) {
     toast("Gespeichert.", "ok");
     if (!s && !isMaster) toast("Als Nächstes: Vorbereitungs-Skript herunterladen und auf der VM ausführen.");
-    if (isLab && !s) toast("Labor-System: Es bekommt alles aus dem Test-Repo – vorher einmal im Terminal Menü 9 → 2 (Port des Test-Repos).");
+    if (isLab && !s) toast("Labor-System: Es bekommt alles aus dem Test-Repo – vorher einmal im Terminal Menü 5 → 5 → 2 (Update-Server einrichten).");
     location.hash = `#/systems/${encodeURIComponent(v.__newname)}`;
     if (s && v.__newname === s.name) route();
   }
@@ -1328,7 +1328,7 @@ async function pageLab() {
   content.replaceChildren(h("div", { class: "skeleton", text: "Suche ältere Checkmk-Versionen beim Hersteller …" }));
   const [lab, ov] = await Promise.all([api("GET", "/api/lab"), refreshOverview()]);
   if (!lab.enabled) {
-    content.replaceChildren(h("div", { class: "banner" }, "Der Labormodus ist aus. Einschalten nur in Testumgebungen, im Terminal-Menü unter l (Labor) → 1."));
+    content.replaceChildren(h("div", { class: "banner" }, "Der Labormodus ist aus. Einschalten nur in Testumgebungen, im Terminal-Menü unter 5 Einstellungen → 6 Werkzeuge → 2."));
     return;
   }
   const systems = [...ov.customers, ov.master].filter(Boolean).filter(s => s.enabled);
@@ -1355,7 +1355,7 @@ async function pageLab() {
   };
   content.replaceChildren(
     h("div", { class: "banner bad" }, h("div", {}, h("b", { text: "Labormodus – nur für Testumgebungen. " }),
-      "Setzt Systeme absichtlich auf einen alten Stand zurück, damit Repo-Sync und Wartungsfenster zeigen können, dass sie alles wieder aktualisieren. Ausschalten im Terminal-Menü unter l (Labor) → 1.")),
+      "Setzt Systeme absichtlich auf einen alten Stand zurück, damit Repo-Sync und Wartungsfenster zeigen können, dass sie alles wieder aktualisieren. Ausschalten im Terminal-Menü unter 5 Einstellungen → 6 Werkzeuge → 2.")),
     h("div", { class: "page-head" }, h("div", {}, h("h1", { text: "Testsysteme zurücksetzen" }),
       h("p", { text: "Danach am besten den Zeitplan kurz vorziehen und zuschauen: Repo-Sync lädt die neuen Versionen, das Wartungsfenster spielt alles ein, Teams meldet das Ergebnis." }))),
     h("div", { class: "stack" },

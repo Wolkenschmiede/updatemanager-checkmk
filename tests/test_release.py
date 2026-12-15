@@ -1,4 +1,4 @@
-"""Tests Etappe 2: Test-Repo und Freigabe-Repo mit echtem aptly (und createrepo_c fuer rpm)."""
+"""Tests Etappe 2: Test-Repo und Freigabe-Repo mit echtem aptly (und createrepo_c für rpm)."""
 import base64
 import json
 import re
@@ -69,7 +69,7 @@ def set_master(ver):
 
 
 def legacy_setup(repo):
-    """Zustand wie vor 0.4.7: ein Repo (= Freigabe), OS-Stand und Checkmk 2.5.0p1 veroeffentlicht."""
+    """Zustand wie vor 0.4.7: ein Repo (= Freigabe), OS-Stand und Checkmk 2.5.0p1 veröffentlicht."""
     p = repo.profile("ubuntu-noble")
     src = HOME_DIR / "rel" / "os-1.deb"
     plain_deb(src, "hallo", "1.0")
@@ -194,7 +194,7 @@ class AptReleaseFlow(unittest.TestCase):
         self.assertGreaterEqual(e["summary"]["added"] + e["summary"]["changed"], 1)
         self.assertEqual(rel.auto_release(), [])          # nach_test ohne Labor -> manuell
         self.assertFalse(rel.release_os("ubuntu-noble", snap2))
-        self.assertTrue(rel.release_os("ubuntu-noble", snap2, allow_untested=True, comment="selbst geprueft"))
+        self.assertTrue(rel.release_os("ubuntu-noble", snap2, allow_untested=True, comment="selbst geprüft"))
         self.assertEqual(repo.current_snapshot(p, PROD), snap2)
         self.assertIsNone(repo.current_snapshot(p, TEST))                    # Repo 1 jetzt leer
         self.assertTrue(signed_by(pub / "test/ubuntu/dists/noble/InRelease", test_fpr))
@@ -276,7 +276,7 @@ class RpmReleaseFlow(unittest.TestCase):
 @unittest.skipUnless(have("aptly", "gpg", "dpkg-deb"), "aptly/gpg/dpkg-deb fehlen")
 class FirstStandTest(unittest.TestCase):
     def test_first_os_stand_is_released_automatically(self):
-        """Neue Installation: ohne Repo 2 koennte kein System Pakete laden – der erste Stand geht direkt hinein."""
+        """Neue Installation: ohne Repo 2 könnte kein System Pakete laden – der erste Stand geht direkt hinein."""
         repo = fresh("first")
         Releases(repo).migrate()
         p = repo.profile("ubuntu-noble")

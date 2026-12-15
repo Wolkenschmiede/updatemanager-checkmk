@@ -76,7 +76,7 @@ def sha256(path):
 
 # ================================================================ apt-Metadaten
 def release_sha256(release_text):
-    """{pfad: (sha256, groesse)} aus dem SHA256-Abschnitt einer Release-Datei."""
+    """{pfad: (sha256, größe)} aus dem SHA256-Abschnitt einer Release-Datei."""
     res, inside = {}, False
     for line in release_text.splitlines():
         if line.startswith("SHA256:"):
@@ -120,7 +120,7 @@ def packages_entries(text):
 
 def apt_index_files(dist_dir, checks=None):
     """Packages-Dateien einer Distribution (je Architektur die beste vorhandene) – optional gegen die
-    Pruefsummen aus der Release-Datei geprueft. Liefert [(pfad, text)] oder wirft ValueError."""
+    Prüfsummen aus der Release-Datei geprüft. Liefert [(pfad, text)] oder wirft ValueError."""
     dist_dir = Path(dist_dir)
     groups = {}
     for f in dist_dir.rglob("Packages*"):
@@ -138,13 +138,13 @@ def apt_index_files(dist_dir, checks=None):
             if not want:
                 raise ValueError(f"{rel} steht nicht in der signierten Release-Datei")
             if sha256(f) != want[0]:
-                raise ValueError(f"{rel}: Pruefsumme stimmt nicht mit der Release-Datei ueberein")
+                raise ValueError(f"{rel}: Prüfsumme stimmt nicht mit der Release-Datei überein")
         out.append((f, _read_index(f)))
     return out
 
 
 def apt_pool_files(prefix_dir, codename, checks=None):
-    """Alle Paketdateien, die eine veroeffentlichte Distribution referenziert: [(relpfad, sha256)]."""
+    """Alle Paketdateien, die eine veröffentlichte Distribution referenziert: [(relpfad, sha256)]."""
     res = {}
     for _, text in apt_index_files(Path(prefix_dir) / "dists" / codename, checks):
         for fn, sha in packages_entries(text):
@@ -154,8 +154,8 @@ def apt_pool_files(prefix_dir, codename, checks=None):
 
 # ================================================================ Signaturen fremder Schluessel
 def verify_signature(cfg, sig, data, key_files=(), extra_fprs=()):
-    """Gueltige Signatur eines vertrauenswuerdigen Schluessels? Liefert (fpr|None, text).
-    Vertraut wird den eigenen Repo-Schluesseln und ausdruecklich angegebenen Fingerabdruecken."""
+    """Gültige Signatur eines vertrauenswürdigen Schlüssels? Liefert (fpr|None, text).
+    Vertraut wird den eigenen Repo-Schlüsseln und ausdrücklich angegebenen Fingerabdrücken."""
     trusted = {f.upper() for f in [keys.fpr(cfg, PROD), keys.fpr(cfg, TEST), *extra_fprs] if f}
     with tempfile.TemporaryDirectory(prefix="umc-gpg-") as home:
         os.chmod(home, 0o700)
@@ -173,11 +173,11 @@ def verify_signature(cfg, sig, data, key_files=(), extra_fprs=()):
         if len(parts) >= 12 and parts[:2] == ["[GNUPG:]", "VALIDSIG"]:
             fpr = parts[11].upper()
             if r.returncode == 0 and fpr in trusted:
-                return fpr, "gueltig"
-            return None, f"signiert mit {fpr} – diesem Schluessel wird nicht vertraut"
+                return fpr, "gültig"
+            return None, f"signiert mit {fpr} – diesem Schlüssel wird nicht vertraut"
     if "NO_PUBKEY" in out:
-        return None, "Schluessel fehlt"
-    return None, "Signatur ungueltig"
+        return None, "Schlüssel fehlt"
+    return None, "Signatur ungültig"
 
 
 # ================================================================ Export
@@ -194,7 +194,7 @@ class Exporter:
         return [p for p in self.cfg["os_profiles"].values() if p.get("enabled", True)]
 
     def collect(self, kind, profiles, only_checkmk):
-        """Dateien fuer das Archiv: [(absoluter_pfad, pfad_im_repo)] und Daten fuer das Manifest."""
+        """Dateien für das Archiv: [(absoluter_pfad, pfad_im_repo)] und Daten für das Manifest."""
         from .release import data
         pub = self.repo.pub(kind)
         files, cmk, oss, sums = {}, [], [], []
@@ -263,14 +263,14 @@ class Exporter:
         if fmt not in FORMATS:
             raise ValueError("Format: tar oder tar.gz")
         if not keys.fpr(self.cfg, kind):
-            self.log.err("Repo-Schluessel fehlt – zuerst einen Repo-Sync ausfuehren")
+            self.log.err("Repo-Schlüssel fehlt – zuerst einen Repo-Sync ausführen")
             return None
         profiles = self._profiles(profile)
         label = {PROD: "Freigabe-Repo", TEST: "Test-Repo"}[kind]
         self.log.step(f"Export {label}" + (f" ({profile})" if profile else "") + (" – nur Checkmk" if only_checkmk else ""))
         files, cmk, oss, sums = self.collect(kind, profiles, only_checkmk)
         if not files:
-            self.log.err("Nichts zu exportieren – ist das Repo schon veroeffentlicht?")
+            self.log.err("Nichts zu exportieren – ist das Repo schon veröffentlicht?")
             return None
         host = re.sub(r"[^A-Za-z0-9.-]", "-", socket.gethostname())[:40]
         name = f"updatemanager-{kind}-{host}-{stamp()}" + (f"-{profile}" if profile else "") + \
@@ -316,7 +316,7 @@ class Exporter:
                     n += 1
             os.replace(part, out)
         self.log.ok(f"Export fertig: {out} ({out.stat().st_size / 1e6:.1f} MB, {n} Dateien, "
-                    f"{len(cmk)} Checkmk-Paket(e), {len(oss)} OS-Stand/Staende)")
+                    f"{len(cmk)} Checkmk-Paket(e), {len(oss)} OS-Stand/Stände)")
         self._prune()
         return out
 
@@ -332,25 +332,25 @@ def _readme(m, label):
     os_ = "\n".join(f"  {o['profile']}: Stand {o['snapshot']}" for o in m["os"]) or "  –"
     return f"""updatemanager-checkmk – Export des {label}
 Erstellt {m['created']} von {m['by']} auf {m['host']} ({m['program']})
-Signiert mit dem Schluessel {m['key']['fpr']}
+Signiert mit dem Schlüssel {m['key']['fpr']}
 
 Inhalt
 {cm}
 {os_}
 
-Pruefen
+Prüfen
   gpg --import keys/repo-{m['repo']}.asc
   gpg --verify manifest.json.asc manifest.json
   gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum -c SHA256SUMS
-  Fingerabdruck mit dem Update-Server vergleichen (updatemanager-checkmk -> Menue 9 -> 1).
+  Fingerabdruck mit dem Update-Server vergleichen (updatemanager-checkmk -> Menü 5 -> 5 -> 1).
 
 Importieren (auf einem Update-Server)
-  updatemanager-checkmk repo-import DATEI [--repo freigabe] [--schluessel FINGERABDRUCK]
-  Jedes Checkmk-Paket wird dabei erneut gegen die Signatur von Checkmk geprueft, jedes OS-Paket
+  updatemanager-checkmk repo-import DATEI [--repo freigabe] [--schlüssel FINGERABDRUCK]
+  Jedes Checkmk-Paket wird dabei erneut gegen die Signatur von Checkmk geprüft, jedes OS-Paket
   gegen die signierten Metadaten (bzw. die Herstellersignatur bei rpm).
 
 Direkt nutzen
-  Der Ordner repo/ ist ein fertiges Paket-Repository (apt/rpm) und laesst sich per Webserver ausliefern.
+  Der Ordner repo/ ist ein fertiges Paket-Repository (apt/rpm) und lässt sich per Webserver ausliefern.
 """
 
 
@@ -361,9 +361,9 @@ def _safe_extract(archive, dest):
         for m in members:
             p = Path(m.name)
             if p.is_absolute() or ".." in p.parts or m.isdev():
-                raise ValueError(f"Unzulaessiger Eintrag im Archiv: {m.name}")
+                raise ValueError(f"Unzulässiger Eintrag im Archiv: {m.name}")
             if m.issym() and (os.path.isabs(m.linkname) or ".." in Path(m.linkname).parts):
-                raise ValueError(f"Unzulaessiger Verweis im Archiv: {m.name} -> {m.linkname}")
+                raise ValueError(f"Unzulässiger Verweis im Archiv: {m.name} -> {m.linkname}")
         try:
             tar.extractall(dest, members=members, filter="data")
         except TypeError:          # Python < 3.12 ohne Filter (Pruefung oben)
@@ -379,7 +379,7 @@ class Importer:
         self.repo, self.cfg, self.log, self.dry = repo, repo.cfg, repo.log, repo.dry
 
     def run(self, archive, target=TEST, trust=None, comment=""):
-        """Liefert True, wenn alles uebernommen wurde (Teilergebnisse stehen im Log)."""
+        """Liefert True, wenn alles übernommen wurde (Teilergebnisse stehen im Log)."""
         archive = Path(archive)
         if not archive.is_file():
             self.log.err(f"Datei nicht gefunden: {archive}")
@@ -412,7 +412,7 @@ class Importer:
                 fp = [ln.split(":")[9] for ln in r.stdout.decode(errors="replace").splitlines() if ln.startswith("fpr")]
                 shown = fp[0] if fp else shown
             self.log.err(f"manifest.json: {why}. Vertrauen nur nach Abgleich des Fingerabdrucks mit dem "
-                         f"exportierenden Server: --schluessel {shown or 'FINGERABDRUCK'}")
+                         f"exportierenden Server: --schlüssel {shown or 'FINGERABDRUCK'}")
             return False
         self.log.ok(f"Manifest signiert von {fpr}")
         m = json.loads((top / "manifest.json").read_text())
@@ -429,20 +429,20 @@ class Importer:
             want, _, rel = line.partition("  ")
             f = top / rel
             if not f.is_file() or sha256(f) != want:
-                self.log.err(f"Pruefsumme falsch oder Datei fehlt: {rel}")
+                self.log.err(f"Prüfsumme falsch oder Datei fehlt: {rel}")
                 return False
-        self.log.ok("Pruefsummen der Checkmk-Pakete, Metadaten und Protokolle stimmen")
+        self.log.ok("Prüfsummen der Checkmk-Pakete, Metadaten und Protokolle stimmen")
         ok = True
         tree = top / "repo"
         # ---- Checkmk
         for c in m.get("checkmk", []):
             p = self.repo.profile(c["profile"])
             if not p:
-                self.log.warn(f"Checkmk {c['version']}: Betriebssystem {c['profile']} gibt es hier nicht – uebersprungen")
+                self.log.warn(f"Checkmk {c['version']}: Betriebssystem {c['profile']} gibt es hier nicht – übersprungen")
                 continue
             f = tree / c["file"]
             if not f.is_file() or sha256(f) != c["sha256"]:
-                self.log.err(f"Checkmk {c['version']} ({c['profile']}): Datei fehlt oder Pruefsumme falsch")
+                self.log.err(f"Checkmk {c['version']} ({c['profile']}): Datei fehlt oder Prüfsumme falsch")
                 ok = False
                 continue
             res = self.repo.import_checkmk(f, p["id"], target, comment)
@@ -451,7 +451,7 @@ class Importer:
         for o in m.get("os", []):
             p = self.repo.profile(o["profile"])
             if not p or p["family"] != o.get("family"):
-                self.log.warn(f"OS-Stand {o['profile']}: Betriebssystem gibt es hier nicht – uebersprungen")
+                self.log.warn(f"OS-Stand {o['profile']}: Betriebssystem gibt es hier nicht – übersprungen")
                 continue
             snap = self._apt_stand(p, tree, extra, key_files) if p["family"] == "apt" else \
                 self._rpm_stand(p, tree, o["snapshot"], extra, key_files)
@@ -463,7 +463,7 @@ class Importer:
                 ok = Releases(self.repo).release_os(p["id"], snap, comment=comment, mode="manuell",
                                                     allow_untested=True) and ok
         if ok:
-            self.log.ok("Import vollstaendig")
+            self.log.ok("Import vollständig")
         return ok
 
     def _apt_stand(self, p, tree, extra, key_files):
@@ -496,12 +496,12 @@ class Importer:
         tmp_repo, snap = f"import-{p['id']}-{st}", f"pub-{p['id']}-{st}"
         r = self.repo
         if r.aptly("repo", "create", f"-distribution={p['codename']}", "-component=main", tmp_repo, quiet=True)[0]:
-            self.log.err(f"{p['id']}: aptly-Repo fuer den Import nicht anlegbar")
+            self.log.err(f"{p['id']}: aptly-Repo für den Import nicht anlegbar")
             return None
         try:
             for i in range(0, len(files), 400):
                 if r.aptly("repo", "add", tmp_repo, *files[i:i + 400], quiet=True, timeout=3600)[0]:
-                    self.log.err(f"{p['id']}: Pakete konnten nicht uebernommen werden")
+                    self.log.err(f"{p['id']}: Pakete konnten nicht übernommen werden")
                     return None
             if r.aptly("snapshot", "create", snap, "from", "repo", tmp_repo, quiet=True)[0]:
                 self.log.err(f"{p['id']}: Stand konnte nicht angelegt werden")
@@ -522,7 +522,7 @@ class Importer:
                 return None
         good, _ = self.repo.verify_rpm_mirror(p, [src], full=True, cache_name=f"import-{p['id']}")
         if not good:
-            self.log.err(f"{p['id']}: Pakete ohne gueltige Herstellersignatur – Stand verworfen")
+            self.log.err(f"{p['id']}: Pakete ohne gültige Herstellersignatur – Stand verworfen")
             return None
         if self.dry:
             return "dry-run"

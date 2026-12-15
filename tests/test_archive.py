@@ -1,4 +1,4 @@
-"""Tests Etappe 4: Export (tar/tar.gz) und Import mit Signaturpruefung – mit echtem aptly."""
+"""Tests Etappe 4: Export (tar/tar.gz) und Import mit Signaturprüfung – mit echtem aptly."""
 import json
 import shutil
 import subprocess
@@ -34,7 +34,7 @@ def members(path):
 
 
 def repack(src, dest, change):
-    """Archiv entpacken, veraendern (change(top)), wieder packen."""
+    """Archiv entpacken, verändern (change(top)), wieder packen."""
     work = HOME_DIR / "repack"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
@@ -111,7 +111,7 @@ class ImportTest(unittest.TestCase):
         self.tout = Path(shutil.copy(self.tout, keep / self.tout.name))
 
     def target(self, name):
-        """Zweiter Update-Server mit denselben Schluesseln (Wiederherstellung) – leeres Repo."""
+        """Zweiter Update-Server mit denselben Schlüsseln (Wiederherstellung) – leeres Repo."""
         repo = Repo(self.repo.cfg, Log(echo=False))
         repo.cfg["repo"]["root"] = str(HOME_DIR / "rel" / name)
         shutil.rmtree(repo.root, ignore_errors=True)

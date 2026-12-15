@@ -1,24 +1,24 @@
-"""Labortest: neue Checkmk-Versionen und OS-Staende aus dem Test-Repo auf den Labor-Systemen pruefen.
+"""Labortest: neue Checkmk-Versionen und OS-Stände aus dem Test-Repo auf den Labor-Systemen prüfen.
 
-Labor-Systeme sind VMs wie die Kunden (Menue l -> 1). Sie bekommen alles aus dem Test-Repo und werden nie im
+Labor-Systeme sind VMs wie die Kunden (Menü 2 -> l). Sie bekommen alles aus dem Test-Repo und werden nie im
 Wartungsfenster aktualisiert, sondern nur hier.
 
 Checkmk-Version V
-  1. Labor-Systeme mit Site, fuer deren Betriebssystem V im Test-Repo liegt
+  1. Labor-Systeme mit Site, für deren Betriebssystem V im Test-Repo liegt
   2. Ausgangsstand herstellen = Produktivstand (neueste freigegebene Version des Zweigs bzw. Version des
-     Masters): neuere Labor-Site zuruecksetzen (Backup -> omd restore), aeltere erst auf den Produktivstand
+     Masters): neuere Labor-Site zurücksetzen (Backup -> omd restore), ältere erst auf den Produktivstand
      bringen. Vom Produktivstand bleibt ein Basis-Backup im Labor (~/updatemanager-backups/basis/).
-  3. Update genau wie im Wartungsfenster (Backup, Paket aus dem Test-Repo mit Signaturpruefung, omd update,
+  3. Update genau wie im Wartungsfenster (Backup, Paket aus dem Test-Repo mit Signaturprüfung, omd update,
      Rollback bei Fehler)
-  4. Zusatzpruefungen: alle Dienste der Site laufen, Version stimmt, Weboberflaeche antwortet,
+  4. Zusatzprüfungen: alle Dienste der Site laufen, Version stimmt, Weboberfläche antwortet,
      optional REST-API der Labor-Site
 OS-Stand S
   1. Labor-Systeme mit diesem Betriebssystem
-  2. S im Test-Repo veroeffentlichen, falls es nicht der aktuelle Stand ist (danach zurueck)
-  3. OS-Update genau wie im Wartungsfenster (mit Neustart), danach: keine offenen Updates, Site laeuft,
-     Weboberflaeche antwortet
+  2. S im Test-Repo veröffentlichen, falls es nicht der aktuelle Stand ist (danach zurück)
+  3. OS-Update genau wie im Wartungsfenster (mit Neustart), danach: keine offenen Updates, Site läuft,
+     Weboberfläche antwortet
 Ergebnis: release.set_test -> 'test_ok' / 'test_fehler'; konnte nicht getestet werden (Labor nicht erreichbar,
-Ruecksetzen unmoeglich), bleibt der Status unveraendert ('test_abgebrochen' in der Historie).
+Rücksetzen unmöglich), bleibt der Status unverändert ('test_abgebrochen' in der Historie).
 """
 import datetime as _dt
 import re
@@ -35,7 +35,7 @@ STALE_H = 12        # 'im Labortest' laenger als so viele Stunden = unterbrochen
 
 
 def effective_mode(cfg, stream, entry, has_lab=True):
-    """Freigabe-Regel, die fuer diesen Stand tatsaechlich gilt (ohne Labor, Major-Versionen)."""
+    """Freigabe-Regel, die für diesen Stand tatsächlich gilt (ohne Labor, Major-Versionen)."""
     pol = release_policy(cfg, stream)
     mode = pol["mode"]
     if mode == "nach_test" and not has_lab:
@@ -46,18 +46,18 @@ def effective_mode(cfg, stream, entry, has_lab=True):
 
 
 def next_step(cfg, stream, entry, has_lab=True):
-    """Was als Naechstes passiert (fuer Meldungen und Uebersicht)."""
+    """Was als Nächstes passiert (für Meldungen und Übersicht)."""
     st = entry.get("status")
     if st == "freigegeben":
         return "Freigegeben."
     if st == "test_fehler":
-        return ("Wird nicht automatisch freigegeben. Ursache im Log pruefen, dann erneut testen (Menue l -> 2) "
-                "oder bewusst ohne Test freigeben (Menue f).")
+        return ("Wird nicht automatisch freigegeben. Ursache im Log prüfen, dann erneut testen (Menü f -> 2) "
+                "oder bewusst ohne Test freigeben (Menü f -> 1).")
     pol = release_policy(cfg, stream)
     mode = effective_mode(cfg, stream, entry, has_lab)
     what = f"checkmk {entry['version']}" if stream == "checkmk" else f"os {stream} {entry.get('snapshot', '')}"
     if mode == "manuell":
-        return f"Freigabe von Hand: Menue f, Weboberflaeche oder 'updatemanager-checkmk release {what}'."
+        return f"Freigabe von Hand: Menü f -> 1, Weboberfläche oder 'updatemanager-checkmk release {what}'."
     if mode == "nach_test" and st != "test_ok":
         return f"Automatische Freigabe nach bestandenem Labortest (+ {pol.get('wait_days', 0)} Tag(e) Wartezeit)."
     ref = (entry.get("test") or {}).get("time") if mode == "nach_test" else entry.get("found")
@@ -66,7 +66,7 @@ def next_step(cfg, stream, entry, has_lab=True):
     except (TypeError, ValueError):
         due = now()
     if due <= now():
-        return "Automatische Freigabe beim naechsten Repo-Sync bzw. Wartungslauf."
+        return "Automatische Freigabe beim nächsten Repo-Sync bzw. Wartungslauf."
     return f"Automatische Freigabe ab {due:%d.%m.%Y %H:%M} ({MODES[mode]}, Wartezeit {pol.get('wait_days', 0)} Tag(e))."
 
 
@@ -96,7 +96,7 @@ class LabTest:
         return res, down
 
     def recover_stale(self):
-        """Tests, die beim Absturz/Abbruch auf 'im Labortest' haengen geblieben sind, freigeben."""
+        """Tests, die beim Absturz/Abbruch auf 'im Labortest' hängen geblieben sind, freigeben."""
         d = data()
         items = [("checkmk", k, e) for k, e in d["checkmk"].items()] + \
             [(pid, s, e) for pid, lst in d["os"].items() for s, e in lst.items()]
@@ -124,7 +124,7 @@ class LabTest:
         fit = [(t, i) for t, i in labs if i.get("profile") in e.get("files", {})]
         for t, i in labs:
             if (t, i) not in fit:
-                self.log.info(f"  {t['name']}: {i.get('label')} – kein Paket fuer dieses Betriebssystem, uebersprungen")
+                self.log.info(f"  {t['name']}: {i.get('label')} – kein Paket für dieses Betriebssystem, übersprungen")
         if not fit:
             why = "kein passendes Labor-System mit Site" + (f" (nicht erreichbar: {', '.join(down)})" if down else "")
             self.log.warn(f"Labortest {title}: {why}")
@@ -154,14 +154,14 @@ class LabTest:
         # ---- 1. Ausgangsstand herstellen
         if base and vparse(cur) > vparse(base) and (reset or vparse(cur) >= vparse(ver)):
             if not reset:
-                return None, f"Labor steht auf {cur} – Ruecksetzen ist ausgeschaltet, kein Update auf {ver} zu testen"
-            self.log.step(f"Labor {name}: auf Produktivstand {base} zuruecksetzen")
+                return None, f"Labor steht auf {cur} – Rücksetzen ist ausgeschaltet, kein Update auf {ver} zu testen"
+            self.log.step(f"Labor {name}: auf Produktivstand {base} zurücksetzen")
             from .lab import Lab
             r = Lab(self.upd).checkmk_back(t, base)
             if r[0] is not True:
-                return None, f"Ruecksetzen auf {base} nicht moeglich: {r[1]}"
+                return None, f"Rücksetzen auf {base} nicht möglich: {r[1]}"
             cur = base
-            steps.append(f"auf {base} zurueckgesetzt")
+            steps.append(f"auf {base} zurückgesetzt")
         elif base and vparse(cur) < vparse(base) and prof and base in self.repo.available_versions(prof, TEST):
             self.log.step(f"Labor {name}: erst auf den Produktivstand {base} bringen")
             r = self.upd.checkmk_update_site(t, base, allow_major=True)
@@ -171,7 +171,7 @@ class LabTest:
             steps.append(f"auf Produktivstand {base} gebracht")
         if vparse(cur) >= vparse(ver):
             return None, (f"Labor steht schon auf {cur} – kein Update auf {ver} zu testen "
-                          f"(kein Produktivstand zum Zuruecksetzen bekannt)")
+                          f"(kein Produktivstand zum Zurücksetzen bekannt)")
         if base and cur == base:
             self._basis_backup(t, cur, ed)
         # ---- 2. Update wie im Wartungsfenster
@@ -185,7 +185,7 @@ class LabTest:
         return (True if ok else False), "; ".join(steps + checks)
 
     def _basis_backup(self, t, ver, ed):
-        """Einmal je Produktivstand ein Backup im Labor behalten (zum Zuruecksetzen, auch ueber Zweige)."""
+        """Einmal je Produktivstand ein Backup im Labor behalten (zum Zurücksetzen, auch über Zweige)."""
         site = t["site"]
         rc, out = self.remote.out(t, f"ls -1 {BASIS_DIR}/{site}_*.tar.gz 2>/dev/null; true")
         files = out.split() if rc == 0 else []
@@ -231,9 +231,9 @@ class LabTest:
         rows = []
         try:
             if switched:
-                self.log.info(f"{pid}: Stand {snap} fuer den Test im Test-Repo veroeffentlichen")
+                self.log.info(f"{pid}: Stand {snap} für den Test im Test-Repo veröffentlichen")
                 if not self.repo.publish_os(p, snap, TEST):
-                    rows = [{"name": t["name"], "ok": None, "msg": "Stand nicht veroeffentlichbar"} for t, _ in labs]
+                    rows = [{"name": t["name"], "ok": None, "msg": "Stand nicht veröffentlichbar"} for t, _ in labs]
                     return self._finish(pid, snap, title, rows, down, notify)
             for t, info in labs:
                 st, msg = self.upd._safe(self._os_one, t, info, reset)
@@ -258,7 +258,7 @@ class LabTest:
             return False, "; ".join(steps + [f"OS-Update fehlgeschlagen: {msg}"])
         steps.append(f"OS-Update OK ({msg})")
         if self.dry:
-            return True, "; ".join(steps + ["[DRY-RUN] Zusatzpruefungen uebersprungen"])
+            return True, "; ".join(steps + ["[DRY-RUN] Zusatzprüfungen übersprungen"])
         ok = True
         after = self.upd.detect(t, pending=True)
         if not after:
@@ -277,7 +277,7 @@ class LabTest:
     # ============================================================ Pruefungen
     def _site_checks(self, t, ver):
         if self.dry:
-            return True, ["[DRY-RUN] Zusatzpruefungen uebersprungen"]
+            return True, ["[DRY-RUN] Zusatzprüfungen übersprungen"]
         site, ok, res = t["site"], True, []
         rc, out = self.remote.out(t, f"sudo omd status -b {site}", timeout=120)
         if rc == 0:
@@ -295,10 +295,10 @@ class LabTest:
         if self.lt.get("web_check", True):
             code = self._web(t)
             if code in WEB_OK:
-                res.append(f"Weboberflaeche antwortet (HTTP {code})")
+                res.append(f"Weboberfläche antwortet (HTTP {code})")
             else:
                 ok = False
-                res.append(f"Weboberflaeche antwortet nicht (HTTP {code})")
+                res.append(f"Weboberfläche antwortet nicht (HTTP {code})")
         if t.get("api_url"):
             from .cmkapi import CheckmkAPI
             v2, err = CheckmkAPI(t, self.log, self.dry).version()
@@ -351,7 +351,7 @@ class LabTest:
         if notify and last != reason:
             self._send(f"Labortest nicht möglich: {title}", "warn",
                        [reason, "Der Stand bleibt im Test-Repo; der Labortest wird beim nächsten Repo-Sync "
-                                "erneut versucht (oder Menü l → 2)."])
+                                "erneut versucht (oder Menü f → 2)."])
 
     def _notify(self, stream, key, title, ok, rows):
         if not self.cfg["notify"].get("test_results", True):
@@ -378,7 +378,7 @@ class LabTest:
 
     # ============================================================ automatisch / alles Offene
     def candidates(self):
-        """Was ein Labortest jetzt pruefen wuerde: [('os', pid, stand)] und [('checkmk', edition, version)]."""
+        """Was ein Labortest jetzt prüfen würde: [('os', pid, stand)] und [('checkmk', edition, version)]."""
         res = []
         d = data()
         if self.lt.get("os", True):
@@ -405,7 +405,7 @@ class LabTest:
         return res
 
     def run_open(self, notify=True):
-        """Alle offenen Staende testen (OS zuerst – wie im Wartungsfenster). Liefert False bei einem
+        """Alle offenen Stände testen (OS zuerst – wie im Wartungsfenster). Liefert False bei einem
         fehlgeschlagenen Test, sonst True."""
         self.recover_stale()
         todo = self.candidates()
@@ -430,7 +430,7 @@ class LabTest:
 
 
 def overview(cfg):
-    """Labor-Systeme mit letztem Stand (fuer Menue und Weboberflaeche)."""
+    """Labor-Systeme mit letztem Stand (für Menü und Weboberfläche)."""
     inv = load_state().get("inventory", {})
     hosts = load_state().get("hosts", {})
     res = []

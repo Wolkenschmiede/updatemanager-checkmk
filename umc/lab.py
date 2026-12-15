@@ -1,16 +1,16 @@
-"""Labormodus: Testsysteme gezielt auf einen alten Stand zuruecksetzen, um die Automatik zu pruefen.
+"""Labormodus: Testsysteme gezielt auf einen alten Stand zurücksetzen, um die Automatik zu prüfen.
 
-Nur fuer Testumgebungen! Muss im Terminal eingeschaltet werden:  updatemanager-checkmk lab on
+Nur für Testumgebungen! Muss im Terminal eingeschaltet werden:  updatemanager-checkmk lab on
 
-Checkmk:  Site auf eine aeltere Version desselben Zweigs bringen.
-          1. Backup des aktuellen Stands (Rueckweg)
+Checkmk:  Site auf eine ältere Version desselben Zweigs bringen.
+          1. Backup des aktuellen Stands (Rückweg)
           2. Zielversion ins Repo laden und auf dem System installieren
-          3. vorhandenes Backup dieser Version zuruecksetzen – sonst omd update auf die aeltere Version
-             (von Checkmk offiziell nicht unterstuetzt; misslingt es, wird das Backup aus 1. zurueckgespielt)
+          3. vorhandenes Backup dieser Version zurücksetzen – sonst omd update auf die ältere Version
+             (von Checkmk offiziell nicht unterstützt; misslingt es, wird das Backup aus 1. zurückgespielt)
           4. Zielversion als Standard setzen, neuere Versionen entfernen (omd cleanup)
-OS:       harmlose Pakete (nano, curl, wget ...) auf die Release-Version der Distribution zuruecksetzen.
-          Die Pakete laedt der Update-Server aus dem Internet (apt-get download) und kopiert sie per scp.
-          Danach zeigen die Systeme echte offene Updates, die der naechste Lauf einspielen muss.
+OS:       harmlose Pakete (nano, curl, wget ...) auf die Release-Version der Distribution zurücksetzen.
+          Die Pakete lädt der Update-Server aus dem Internet (apt-get download) und kopiert sie per scp.
+          Danach zeigen die Systeme echte offene Updates, die der nächste Lauf einspielen muss.
 """
 import os
 import re
@@ -46,7 +46,7 @@ class Lab:
 
     # ============================================================ Versionen
     def older_versions(self, current, limit=40):
-        """Aeltere Versionen desselben Zweigs beim Hersteller (neueste zuerst)."""
+        """Ältere Versionen desselben Zweigs beim Hersteller (neueste zuerst)."""
         t = vparse(current or "")
         if not t:
             return []
@@ -79,15 +79,15 @@ class Lab:
         name, site = t["name"], t["site"]
         errs, warns, info, prof = self.upd.preflight(t, need_site=True)
         if errs:
-            return self.upd._fail(name, "lab", "Vorpruefung: " + "; ".join(errs))
+            return self.upd._fail(name, "lab", "Vorprüfung: " + "; ".join(errs))
         cur = info["checkmk"]
         cur_base = vbase(cur)
         ed = self.cfg["checkmk"]["edition"]
         if vparse(target) >= vparse(cur_base):
-            return None, f"Checkmk {cur_base} ist nicht neuer als {target} – uebersprungen"
+            return None, f"Checkmk {cur_base} ist nicht neuer als {target} – übersprungen"
         if vparse(target)[:3] != vparse(cur_base)[:3] and target not in self.backups(t):
             return self.upd._fail(name, "lab", f"{target} ist ein anderer Zweig als {cur_base} – ohne Backup von "
-                                               f"{target} nur innerhalb eines Zweigs moeglich")
+                                               f"{target} nur innerhalb eines Zweigs möglich")
         if info.get("edition") != ed:
             return self.upd._fail(name, "lab", f"Edition der Site ({info.get('edition')}) passt nicht zu {ed}")
         self.log.step(f"Labor: {name} / Site {site}  Checkmk {cur_base} -> {target}")
@@ -98,7 +98,7 @@ class Lab:
         rc, _ = self.remote.run(t, f"mkdir -p ~/updatemanager-backups && sudo omd backup -N {site} - > {safety}",
                                 timeout=3600)
         if rc:
-            return self.upd._fail(name, "lab", "Sicherung fehlgeschlagen – nichts veraendert")
+            return self.upd._fail(name, "lab", "Sicherung fehlgeschlagen – nichts verändert")
 
         # 2. Zielversion bereitstellen
         res = self.repo.fetch_version(target, [prof])
@@ -117,21 +117,21 @@ class Lab:
         bk = self.backups(t).get(target)
         self.remote.run(t, f"sudo omd stop {site}", timeout=600)
         if bk:
-            self.log.info(f"{name}: Backup von {target} gefunden – wird zurueckgesetzt ({bk.split('/')[-1]})")
+            self.log.info(f"{name}: Backup von {target} gefunden – wird zurückgesetzt ({bk.split('/')[-1]})")
             rc, _ = self.remote.run(t, f"sudo omd restore --reuse --kill {site} {shlex.quote(bk)}", timeout=3600)
         else:
-            self.log.warn(f"{name}: kein Backup von {target} vorhanden – versuche omd update auf die aeltere Version "
-                          "(von Checkmk nicht offiziell unterstuetzt)")
+            self.log.warn(f"{name}: kein Backup von {target} vorhanden – versuche omd update auf die ältere Version "
+                          "(von Checkmk nicht offiziell unterstützt)")
             rc, _ = self.remote.run(t, f"sudo omd -V {full} update --pre-flight=ignore --skeleton=install "
                                        f"--confirm-version --ignore-versions-incompatible {site}", timeout=3600)
         self.remote.run(t, f"sudo omd start {site}", timeout=600)
         new = full if self.dry else self.upd.site_version(t)
         if rc or new != full:
-            self.log.err(f"{name}: Zuruecksetzen fehlgeschlagen (rc {rc}, Version {new}) – spiele Sicherung zurueck")
+            self.log.err(f"{name}: Zurücksetzen fehlgeschlagen (rc {rc}, Version {new}) – spiele Sicherung zurück")
             self.remote.run(t, f"sudo omd stop {site}", timeout=600)
             self.remote.run(t, f"sudo omd restore --reuse --kill {site} {safety}", timeout=3600)
             self.remote.run(t, f"sudo omd start {site}", timeout=600)
-            return self.upd._fail(name, "lab", f"Checkmk {target} nicht moeglich – Site laeuft wieder auf {cur_base}")
+            return self.upd._fail(name, "lab", f"Checkmk {target} nicht möglich – Site läuft wieder auf {cur_base}")
 
         # 4. Zielversion als Standard, neuere Versionen entfernen
         self.remote.run(t, f"sudo omd setversion {full}", timeout=120)
@@ -140,7 +140,7 @@ class Lab:
             update_state(lambda s: s.setdefault("inventory", {}).setdefault(name, {}).update(
                 {"checkmk": full, "edition": ed}))
         record(name, "lab", True, f"Checkmk {cur_base} -> {target} (Labor)")
-        self.log.ok(f"{name}: Site laeuft jetzt auf {target}")
+        self.log.ok(f"{name}: Site läuft jetzt auf {target}")
         return True, f"Checkmk {cur_base} -> {target}"
 
     # ============================================================ OS zuruecksetzen
@@ -151,7 +151,7 @@ class Lab:
             return {}
 
     def _release_version(self, pkg):
-        """Aelteste verfuegbare Version eines Pakets laut apt-Quellen des Update-Servers."""
+        """Älteste verfügbare Version eines Pakets laut apt-Quellen des Update-Servers."""
         rc, out = run(["apt-cache", "madison", pkg], mutating=False, quiet=True, timeout=60)
         vers = [ln.split("|")[1].strip() for ln in out.splitlines() if ln.count("|") >= 2] if rc == 0 else []
         return vers[-1] if vers else None
@@ -164,10 +164,10 @@ class Lab:
         mos = self._manager_os()
         if info.get("family") != "apt" or mos.get("VERSION_CODENAME") != info.get("codename") \
                 or mos.get("ID") != info.get("os_id"):
-            return None, (f"OS-Rueckstellung nur moeglich, wenn der Update-Server dasselbe System hat "
-                          f"({info.get('label')} vs. {mos.get('PRETTY_NAME', '?')}) – uebersprungen")
+            return None, (f"OS-Rückstellung nur möglich, wenn der Update-Server dasselbe System hat "
+                          f"({info.get('label')} vs. {mos.get('PRETTY_NAME', '?')}) – übersprungen")
         if not shutil.which("apt-get"):
-            return None, "apt-get fehlt auf dem Update-Server – uebersprungen"
+            return None, "apt-get fehlt auf dem Update-Server – übersprungen"
         allpk = [p for g in OS_GROUPS for p in g]
         rc, out = self.remote.out(t, "dpkg-query -W -f='${Package} ${Version}\\n' " + " ".join(allpk) + " 2>/dev/null")
         installed = dict(ln.split(" ", 1) for ln in out.splitlines() if " " in ln)
@@ -203,9 +203,9 @@ class Lab:
             (done if rc == 0 else skipped).append(" ".join(f"{p}={want[p]}" for p in group))
         self.remote.run(t, f"rm -rf {rdir}", quiet=True)
         if not done:
-            return None, "keine Pakete zurueckgesetzt (" + (", ".join(skipped) or "nichts passend") + ")"
+            return None, "keine Pakete zurückgesetzt (" + (", ".join(skipped) or "nichts passend") + ")"
         record(name, "lab", True, f"OS: {len(done)} Paketgruppen auf Release-Stand")
-        self.log.ok(f"{name}: zurueckgesetzt: {', '.join(done)}")
+        self.log.ok(f"{name}: zurückgesetzt: {', '.join(done)}")
         return True, f"OS: {len(done)} Paketgruppen auf Release-Stand"
 
     @staticmethod
@@ -221,7 +221,7 @@ class Lab:
         if m.get("host") and (not only or m["name"] in only):
             targets.append(m)                       # Master zuletzt
         if not targets:
-            self.log.err("Keine Systeme ausgewaehlt")
+            self.log.err("Keine Systeme ausgewählt")
             return False
         if checkmk and not re.fullmatch(r"\d+\.\d+\.\d+(?:p\d+)?", checkmk):
             self.log.err("Version im Format 2.5.0p12")
@@ -241,7 +241,7 @@ class Lab:
                 state = state if r[0] is not False else False
             results[t["name"]] = (state, "; ".join(msgs) or "nichts zu tun")
         if clear_repo:
-            self.log.step("Checkmk-Pakete aus dem Repo entfernen (der naechste Repo-Sync laedt neu)")
+            self.log.step("Checkmk-Pakete aus dem Repo entfernen (der nächste Repo-Sync lädt neu)")
             for u in self.repo.checkmk_usage():
                 p = self.repo.profile(u["profile"])
                 if p:
@@ -249,6 +249,6 @@ class Lab:
         self.log.step("Systeme neu erfassen")
         self.upd.inventory_all(only, pending=True, packages=False)
         self.upd.summary("Labor-Rollback", results)
-        self.log.info(f"Fertig {now():%H:%M}. Der naechste Repo-Sync und das Wartungsfenster sollten alles wieder "
+        self.log.info(f"Fertig {now():%H:%M}. Der nächste Repo-Sync und das Wartungsfenster sollten alles wieder "
                       "aktualisieren.")
         return all(r[0] is not False for r in results.values())

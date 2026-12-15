@@ -1,6 +1,6 @@
 """Betriebssysteme: Erkennung, Profile (welcher Spiegel), Befehle je Paketmanager.
 
-Unterstuetzt werden alle Systeme, auf denen Checkmk als Server/Remote Site laeuft:
+Unterstützt werden alle Systeme, auf denen Checkmk als Server/Remote Site läuft:
   apt    : Ubuntu, Debian
   dnf    : RHEL, Rocky Linux, AlmaLinux, Oracle Linux, CentOS Stream
   zypper : SLES, openSUSE Leap
@@ -108,7 +108,7 @@ _EL_KEYS = {
 
 
 def default_gpg_keys(p):
-    """Standard-Schluesseladressen fuer ein rpm-Profil (leer, wenn keine oeffentliche Adresse bekannt ist)."""
+    """Standard-Schlüsseladressen für ein rpm-Profil (leer, wenn keine öffentliche Adresse bekannt ist)."""
     if p.get("family") == "dnf":
         maker = _EL_KEYS.get(p.get("distro", ""))
         return maker(_major(p.get("version"))) if maker else []
@@ -134,7 +134,7 @@ _EL_REPOS = {
 
 
 def default_profile(osr):
-    """Neues Profil mit Standard-Spiegeln fuer ein erkanntes System (oder None)."""
+    """Neues Profil mit Standard-Spiegeln für ein erkanntes System (oder None)."""
     fam = family_of(osr)
     if not fam:
         return None
@@ -161,10 +161,10 @@ def default_profile(osr):
         maker = _EL_REPOS.get(did)
         if maker:
             p["repos"] = [{"name": n, "url": u, "enabled": n != "crb"} for n, u in maker(m)]
-            p["note"] = "Falls Checkmk Abhaengigkeiten fehlen: Repo 'crb' aktivieren bzw. EPEL ergaenzen."
+            p["note"] = "Falls Checkmk Abhängigkeiten fehlen: Repo 'crb' aktivieren bzw. EPEL ergänzen."
         else:
-            p["note"] = ("Keine oeffentlichen Spiegel bekannt (z. B. RHEL mit Subscription) – "
-                         "Repo-URLs im Menue Repository -> Betriebssysteme eintragen.")
+            p["note"] = ("Keine öffentlichen Spiegel bekannt (z. B. RHEL mit Subscription) – "
+                         "Repo-URLs im Menü 5 -> 1 -> 7 (Betriebssysteme) eintragen.")
     elif fam == "zypper":
         if did.startswith("opensuse"):
             p["repos"] = [
@@ -172,7 +172,7 @@ def default_profile(osr):
                 {"name": "update", "url": f"https://download.opensuse.org/update/leap/{ver}/oss/", "enabled": True},
             ]
         else:
-            p["note"] = "SLES-Repos benoetigen SUSE-Zugangsdaten (SCC) – URLs inkl. Token im Menue eintragen."
+            p["note"] = "SLES-Repos benötigen SUSE-Zugangsdaten (SCC) – URLs inkl. Token im Menü eintragen."
     if fam != "apt":
         p["gpg_keys"] = default_gpg_keys(p)
     return p
@@ -223,7 +223,7 @@ def adapter(family):
 
 
 def repo_probe_path(profile):
-    """Datei, die ueber den Tunnel erreichbar sein muss (Vorpruefung)."""
+    """Datei, die über den Tunnel erreichbar sein muss (Vorprüfung)."""
     if not profile:
         return None
     if profile["family"] == "apt":
@@ -261,7 +261,7 @@ EDITION_MANUAL = {"managed", "ultimatemt", "msp", "saas"}
 
 
 def edition_change_allowed(old, new):
-    """(erlaubt, begruendung)."""
+    """(erlaubt, begründung)."""
     if old == new:
         return False, "Edition ist bereits eingestellt"
     if new in EDITION_MANUAL or old in EDITION_MANUAL:
@@ -269,7 +269,7 @@ def edition_change_allowed(old, new):
     if old not in EDITION_RANK or new not in EDITION_RANK:
         return False, f"Unbekannte Edition ({old} -> {new}); bekannt: {', '.join(sorted(EDITION_RANK))}"
     if EDITION_RANK[new] < EDITION_RANK[old]:
-        return False, (f"{old} -> {new} waere ein Wechsel auf eine kleinere Edition – Funktionen und Daten "
+        return False, (f"{old} -> {new} wäre ein Wechsel auf eine kleinere Edition – Funktionen und Daten "
                        "gingen verloren; nur manuell")
     if EDITION_RANK[new] == EDITION_RANK[old]:
         return False, f"{old} und {new} sind dieselbe Edition (alter/neuer Name)"

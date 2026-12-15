@@ -1,4 +1,4 @@
-"""Konfiguration (conf/config.json): Standardwerte, Laden, Speichern, Pruefregeln."""
+"""Konfiguration (conf/config.json): Standardwerte, Laden, Speichern, Prüfregeln."""
 import copy
 import json
 import os
@@ -183,7 +183,7 @@ def load():
 
 
 def migrate(cfg):
-    """Aeltere Konfigurationen (nur Ubuntu, Version 0.1) in OS-Profile umwandeln."""
+    """Ältere Konfigurationen (nur Ubuntu, Version 0.1) in OS-Profile umwandeln."""
     cfg["checkmk"].pop("require_hash", None)      # bis 0.4.5: durch die Signaturpruefung ersetzt
     cfg["checkmk"].pop("verify_signature", None)  # ab 0.4.6: Signaturpruefung ist Pflicht
     keep = cfg["repo"].pop("keep_snapshots", None)  # ab 0.4.7: Aufbewahrung je Repo (retention)
@@ -264,12 +264,12 @@ def channel_of(t):
 
 
 def repo_kind(t):
-    """'freigabe' = nur Repo 2; 'test' = Repo 2 und zusaetzlich Repo 1 (Labor, Kanal Sofort)."""
+    """'freigabe' = nur Repo 2; 'test' = Repo 2 und zusätzlich Repo 1 (Labor, Kanal Sofort)."""
     return "test" if channel_of(t) in ("sofort", "labor") else "freigabe"
 
 
 def release_policy(cfg, stream):
-    """Freigabe-Regel fuer 'checkmk' oder ein OS-Profil: {'mode', 'wait_days', 'ohne_labor'}."""
+    """Freigabe-Regel für 'checkmk' oder ein OS-Profil: {'mode', 'wait_days', 'ohne_labor'}."""
     r = cfg["release"]
     if stream == "checkmk":
         return dict(r["checkmk"])
@@ -300,7 +300,7 @@ def v_site_opt(s):
 
 
 def v_host(s):
-    return None if re.fullmatch(r"[A-Za-z0-9_.:\-\[\]]+", s) else "Ungueltige Adresse"
+    return None if re.fullmatch(r"[A-Za-z0-9_.:\-\[\]]+", s) else "Ungültige Adresse"
 
 
 def v_time(s):

@@ -1,6 +1,6 @@
-"""Hilfen fuer die Tests: Test-Schluessel, signierte Checkmk-.deb (dpkg-sig-Format) und signierte rpm-Pakete.
+"""Hilfen für die Tests: Test-Schlüssel, signierte Checkmk-.deb (dpkg-sig-Format) und signierte rpm-Pakete.
 
-Benoetigt gpg, ar und – fuer die rpm-Tests – rpmbuild, rpmsign und rpmkeys.
+Benötigt gpg, ar und – für die rpm-Tests – rpmbuild, rpmsign und rpmkeys.
 """
 import hashlib
 import os
@@ -15,7 +15,7 @@ def have(*progs):
 
 
 class TestKey:
-    """Ein GnuPG-Schluessel ohne Passphrase in einem eigenen Verzeichnis."""
+    """Ein GnuPG-Schlüssel ohne Passphrase in einem eigenen Verzeichnis."""
 
     def __init__(self, uid):
         self.dir = Path(tempfile.mkdtemp(prefix="umc-key-"))
@@ -91,7 +91,7 @@ def tamper_file(path, offset=-200):
 
 
 def make_real_deb(path, key, package, version="0.noble", payload="1", signed=True):
-    """Echtes .deb (dpkg-deb) mit angehaengter dpkg-sig-Signatur (_gpgbuilder) – aptly kann es aufnehmen."""
+    """Echtes .deb (dpkg-deb) mit angehängter dpkg-sig-Signatur (_gpgbuilder) – aptly kann es aufnehmen."""
     work = Path(tempfile.mkdtemp(prefix="umc-rdeb-"))
     pkg = work / "pkg"
     (pkg / "DEBIAN").mkdir(parents=True)
@@ -120,7 +120,7 @@ def make_real_deb(path, key, package, version="0.noble", payload="1", signed=Tru
 
 
 def plain_deb(path, package, version):
-    """Unsigniertes .deb fuer simulierte OS-Spiegel."""
+    """Unsigniertes .deb für simulierte OS-Spiegel."""
     work = Path(tempfile.mkdtemp(prefix="umc-pdeb-"))
     (work / "pkg" / "DEBIAN").mkdir(parents=True)
     (work / "pkg" / "DEBIAN" / "control").write_text(
@@ -132,7 +132,7 @@ def plain_deb(path, package, version):
 
 
 def signed_by(path_or_text, expect_fpr, detached=None):
-    """Prueft eine InRelease-Datei (oder Datei + .asc) gegen einen erwarteten Schluessel."""
+    """Prüft eine InRelease-Datei (oder Datei + .asc) gegen einen erwarteten Schlüssel."""
     args = ["gpg", "--batch", "--status-fd", "1", "--verify"]
     args += [str(detached), str(path_or_text)] if detached else [str(path_or_text)]
     r = subprocess.run(args, capture_output=True, text=True)
