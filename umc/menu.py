@@ -1,5 +1,6 @@
 """Interaktives Menue."""
 import concurrent.futures as cf
+from pathlib import Path
 import re
 
 from . import config, setup
@@ -1267,6 +1268,7 @@ def releases_menu(ctx):
             ("7", "Aufbewahrung je Repo (Anzahl, Hoechstalter)"),
             ("8", "Automatische Freigabe jetzt pruefen"),
             ("9", "Labortest starten"),
+            ("x", "Export / Import (Archiv mit signiertem Manifest)"),
         ], info=info)
         if k is None:
             return
@@ -1378,9 +1380,39 @@ def releases_menu(ctx):
                                                                  (Releases(rp).auto_release() or True)))
         elif k == "9":
             labtest_dialog(ctx)
+        elif k == "x":
+            archive_dialog(ctx)
 
 
 OPEN_ST = ("neu", "test_ok", "test_fehler", "im_test")
+
+
+def archive_dialog(ctx):
+    from .archive import Exporter, Importer, export_dir, list_exports
+    cfg = ctx.cfg
+    rp = Ctx(cfg).tools()[3]
+    ex = list_exports(rp)
+    print(dim(f"  Exporte liegen unter {export_dir(rp)} (die letzten 5 bleiben)."))
+    for e in ex:
+        print(f"    {e['name']}  {e['size'] / 1e6:.1f} MB")
+    what = ask_choice("Was tun?", [("export", "Exportieren"), ("import", "Importieren")], "export")
+    if what == "export":
+        kind = ask_choice("Welches Repo?", [("freigabe", "Freigabe-Repo (Repo 2)"), ("test", "Test-Repo (Repo 1)")],
+                          "freigabe")
+        p = _choose_profile(rp, "Betriebssystem (Enter = alle)") if ask_yes("Nur ein Betriebssystem?", False) else None
+        only = ask_yes("Nur die Checkmk-Pakete (ohne OS-Spiegel, deutlich kleiner)?", False)
+        fmt = ask_choice("Format", [("tar.gz", "tar.gz (kleiner)"), ("tar", "tar (schnell)")], "tar.gz")
+        _run_logged(ctx, "export", lambda lg, r, a, rp_, u: Exporter(rp_).export(
+            kind, p["id"] if p else None, only, fmt) is not None)
+    else:
+        path = ask("Pfad zum Archiv (.tar / .tar.gz)", validate=lambda x: None if Path(x).expanduser().is_file()
+                   else "Datei nicht gefunden")
+        kind = ask_choice("Ziel", [("test", "Test-Repo (Repo 1)"),
+                                   ("freigabe", "Freigabe-Repo (Repo 2) – direkt freigeben")], "test")
+        trust = ask("Fingerabdruck des exportierenden Servers (Enter = nur eigene Schluessel)", "", required=False)
+        note = ask("Kommentar (optional)", "", required=False)
+        _run_logged(ctx, "import", lambda lg, r, a, rp_, u: Importer(rp_).run(
+            str(Path(path).expanduser()), kind, trust, note), "Archiv jetzt pruefen und uebernehmen?")
 
 
 def _ask_policy(label, pol, with_lab):

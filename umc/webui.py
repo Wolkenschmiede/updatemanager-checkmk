@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from . import VERSION, config, onboarding, setup
 from .cmkapi import CheckmkAPI
 from .common import (DOCS_DIR, LOG_DIR, SECRETS_DIR, STATE_DIR, WEEKDAYS, Log, expand, green, load_state,
-                     now, parse_weekdays, red, run, sudo_write, tznow, update_state, vbase, weekdays_de, yellow)
+                     now, parse_weekdays, red, run, sudo_write, tznow, update_state, vbase, vparse, weekdays_de, yellow)
 from .config import v_host, v_name, v_site_opt, v_time, v_weekdays
 from .osprofiles import EDITION_RANK, edition_change_allowed
 from .repo import Repo
@@ -133,8 +133,9 @@ _V_VERSION = re.compile(r"^\d+\.\d+\.\d+(?:p\d+)?$")
 _V_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 
 # Zeitlimit je Lauf (Minuten); danach wird der Lauf beendet
-JOB_TIMEOUT = {"check": 30, "inventory": 30, "notify-test": 5, "repo-sync": 480, "update-os": 720,
-               "update-checkmk": 720, "maintenance": 720, "edition-switch": 720}
+JOB_TIMEOUT = {"check": 30, "inventory": 30, "notify-test": 5, "repo-sync": 720, "update-os": 720,
+               "update-checkmk": 720, "maintenance": 720, "edition-switch": 720, "labtest": 600,
+               "repo-export": 600, "repo-import": 600, "checkmk-import": 60}
 JOB_TIMEOUT_DEFAULT = 180
 
 # befehl: (titel, argumente, erlaubte optionen, veraendert etwas)
@@ -154,7 +155,140 @@ JOB_TYPES = {
     "repo-rollback": ("Repo-Rollback", ["profile_id", "snapshot"], {"dry_run"}, True),
     "notify-test": ("Teams-Testnachricht", [], set(), False),
     "lab-rollback": ("Labor: Testsysteme zuruecksetzen", [], {"only", "checkmk", "os", "clear_repo", "dry_run"}, True),
+    # Freigaben, Labortest, Export/Import – Argumente baut _release_args
+    "release": ("Freigeben", [], {"dry_run"}, True),
+    "revoke": ("Freigabe zurueckziehen", [], {"dry_run"}, True),
+    "test-result": ("Testergebnis eintragen", [], set(), True),
+    "auto-release": ("Automatische Freigabe pruefen", [], {"dry_run"}, True),
+    "labtest": ("Labortest", [], {"dry_run"}, True),
+    "checkmk-import": ("Checkmk-Paket aufnehmen", [], {"dry_run"}, True),
+    "repo-export": ("Repo exportieren", [], set(), True),
+    "repo-import": ("Repo importieren", [], {"dry_run"}, True),
 }
+_V_COMMENT = re.compile(r"^[^\x00-\x1f\x7f]{0,300}$")
+_V_FPR = re.compile(r"^[0-9A-Fa-f ]{40,50}$")
+UPLOAD_MAX = 64 << 30                       # 64 GiB (Exporte mit OS-Spiegeln koennen gross sein)
+_V_UPLOAD = re.compile(r"^[0-9a-f]{12}/[A-Za-z0-9][A-Za-z0-9._+-]{0,200}$")      # <zufall>/<dateiname>
+
+
+def upload_dir(cfg):
+    return Path(expand(cfg["repo"]["root"])) / "upload"
+
+
+def _upload_path(cfg, token):
+    if not _V_UPLOAD.match(str(token or "")):
+        raise ValueError("Unbekannte Datei – bitte erneut hochladen")
+    f = upload_dir(cfg) / token
+    if not f.is_file():
+        raise ValueError("Hochgeladene Datei nicht mehr vorhanden – bitte erneut hochladen")
+    return f
+
+
+def _release_args(cfg, body):
+    """Argumente fuer Freigabe-, Labortest- und Archiv-Laeufe. Liefert (titel, args, aufraeumen)."""
+    cmd = body.get("cmd")
+    comment = str(body.get("comment") or "").strip()
+    if not _V_COMMENT.match(comment):
+        raise ValueError("Kommentar: hoechstens 300 Zeichen, keine Zeilenumbrueche")
+    stream = body.get("stream")
+    args, title, cleanup = [cmd], JOB_TYPES[cmd][0], []
+    ed = str(body.get("edition") or cfg["checkmk"]["edition"])
+    if ed not in EDITION_RANK:
+        raise ValueError("Unbekannte Edition")
+
+    def version():
+        v = str(body.get("version", "")).strip()
+        if not _V_VERSION.match(v):
+            raise ValueError("Version im Format 2.5.0p15 angeben")
+        return v
+
+    def profile(required=True):
+        pid = str(body.get("profile_id") or "").strip()
+        if (required or pid) and pid not in cfg["os_profiles"]:
+            raise ValueError("Unbekanntes Betriebssystem-Profil")
+        return pid
+
+    def snapshot(required=False):
+        sn = str(body.get("snapshot") or "").strip()
+        if (required or sn) and not _V_TOKEN.match(sn):
+            raise ValueError("Ungueltiger Stand")
+        return sn
+    if cmd in ("release", "revoke", "test-result", "labtest") and stream not in ("checkmk", "os") \
+            and not (cmd == "labtest" and stream == "offen"):
+        raise ValueError("Checkmk oder OS waehlen")
+    if cmd in ("release", "revoke"):
+        if stream == "checkmk":
+            v = version()
+            args += ["checkmk", v, "--edition", ed]
+            title += f" Checkmk {v}"
+        else:
+            pid = profile()
+            args += ["os", pid]
+            if cmd == "release" and snapshot():
+                args.append(snapshot())
+            title += f" {pid}" + (f" {snapshot()}" if cmd == "release" and snapshot() else "")
+        if cmd == "release" and body.get("untested"):
+            args.append("--ohne-test")
+            title += " (ohne Test)"
+    elif cmd == "test-result":
+        res = "ok" if body.get("ok") else "fehler"
+        if stream == "checkmk":
+            v = version()
+            args += ["checkmk", v, res, "--edition", ed]
+            title += f" Checkmk {v}: {res}"
+        else:
+            pid, sn = profile(), snapshot(True)
+            args += ["os", pid, sn, res]
+            title += f" {pid} {sn}: {res}"
+        if not comment:
+            raise ValueError("Bitte kurz beschreiben, was getestet wurde")
+    elif cmd == "labtest":
+        if stream == "checkmk":
+            v = version()
+            args += ["checkmk", v]
+            title += f" Checkmk {v}"
+            if body.get("no_reset"):
+                args.append("--ohne-reset")
+        elif stream == "os":
+            pid = profile()
+            args += ["os", pid] + ([snapshot()] if snapshot() else [])
+            title += f" {pid}"
+        else:
+            title += " (alles Offene)"
+    elif cmd == "checkmk-import":
+        f = _upload_path(cfg, body.get("upload"))
+        repo_kind = "freigabe" if body.get("repo") == "freigabe" else "test"
+        args += [str(f), "--repo", repo_kind]
+        if profile(False):
+            args += ["--profile", profile(False)]
+        title += f" {f.name} -> " + ("Freigabe-Repo" if repo_kind == "freigabe" else "Test-Repo")
+        cleanup.append(str(f))
+    elif cmd == "repo-export":
+        repo_kind = "test" if body.get("repo") == "test" else "freigabe"
+        args += ["--repo", repo_kind, "--format", "tar" if body.get("format") == "tar" else "tar.gz"]
+        if profile(False):
+            args += ["--profile", profile(False)]
+        if body.get("only_checkmk"):
+            args.append("--nur-checkmk")
+        title += " " + ("Test-Repo" if repo_kind == "test" else "Freigabe-Repo") + \
+            (f" ({profile(False)})" if profile(False) else "") + (" nur Checkmk" if body.get("only_checkmk") else "")
+    elif cmd == "repo-import":
+        f = _upload_path(cfg, body.get("upload"))
+        repo_kind = "freigabe" if body.get("repo") == "freigabe" else "test"
+        args += [str(f), "--repo", repo_kind]
+        fp = str(body.get("trust") or "").replace(" ", "")
+        if fp:
+            if not _V_FPR.match(fp) or len(fp) != 40:
+                raise ValueError("Fingerabdruck: 40 Hex-Zeichen")
+            args += ["--schluessel", fp.upper()]
+        title += f" {f.name} -> " + ("Freigabe-Repo" if repo_kind == "freigabe" else "Test-Repo")
+        cleanup.append(str(f))
+    if comment and cmd in ("release", "revoke", "test-result", "checkmk-import", "repo-import"):
+        args += ["--kommentar", comment]
+    if body.get("dry_run") and "dry_run" in JOB_TYPES[cmd][2]:
+        args.append("--dry-run")
+        title += " (Testmodus)"
+    return title, args, cleanup
 
 
 _PROBE_LOCK = threading.Lock()
@@ -200,9 +334,16 @@ class Jobs:
         os.replace(tmp, self.index_file)
 
     def build_args(self, cfg, body):
+        return self._build(cfg, body)[:2]
+
+    def _build(self, cfg, body):
+        """(titel, argumente, dateien zum Aufraeumen nach dem Lauf)"""
         cmd = body.get("cmd")
         if cmd not in JOB_TYPES:
             raise ValueError("Unbekannte Aktion")
+        if cmd in ("release", "revoke", "test-result", "auto-release", "labtest", "checkmk-import", "repo-export",
+                   "repo-import"):
+            return _release_args(cfg, body)
         title, needs, opts, _ = JOB_TYPES[cmd]
         args = [cmd]
         for n in needs:
@@ -216,7 +357,7 @@ class Jobs:
             args.append(v)
         only = body.get("only") or []
         if only and "only" in opts:
-            known = {c["name"] for c in cfg["customers"]} | {cfg["master"].get("name")}
+            known = config.all_names(cfg)
             bad = [x for x in only if x not in known]
             if bad:
                 raise ValueError(f"Unbekannte Systeme: {', '.join(bad)}")
@@ -248,7 +389,7 @@ class Jobs:
             title += " " + " ".join(args[1:1 + len(needs)])
         if body.get("dry_run") and "dry_run" in opts:
             title += " (Testmodus)"
-        return title, args
+        return title, args, []
 
     def running(self):
         return bool(self.current and self.current["status"] == "running")
@@ -279,7 +420,7 @@ class Jobs:
                 pass
 
     def start(self, cfg, body, user):
-        title, args = self.build_args(cfg, body)
+        title, args, cleanup = self._build(cfg, body)
         with self.lock:
             if self.running():
                 raise RuntimeError("Es laeuft bereits eine Aktion – bitte warten, bis sie fertig ist.")
@@ -292,7 +433,8 @@ class Jobs:
             self.history.append(job)
             self._persist()
         path = JOB_DIR / f"{jid}.log"
-        env = dict(os.environ, UMC_FORCE_COLOR="1", PYTHONUNBUFFERED="1", COLUMNS="140", UMC_MANUAL="1")
+        env = dict(os.environ, UMC_FORCE_COLOR="1", PYTHONUNBUFFERED="1", COLUMNS="140", UMC_MANUAL="1",
+                   UMC_USER=f"{user} (Weboberflaeche)")
         env.pop("NO_COLOR", None)
 
         limit = JOB_TIMEOUT.get(args[0], JOB_TIMEOUT_DEFAULT) * 60
@@ -323,6 +465,8 @@ class Jobs:
             except Exception as e:
                 with open(path, "a", encoding="utf-8") as fh:
                     fh.write(f"\nFehler beim Start: {e}\n")
+            for f in cleanup:                   # hochgeladene Datei wird nach dem Lauf nicht mehr gebraucht
+                shutil.rmtree(Path(f).parent, ignore_errors=True)
             with self.lock:
                 self.proc = None
                 job.update(end=now().isoformat(timespec="seconds"), rc=rc, status=status)
@@ -406,6 +550,7 @@ def _system_view(cfg, t, role, inv, hosts, plan):
         "name": name, "role": role, "host": t.get("host", ""), "site": t.get("site", ""),
         "enabled": t.get("enabled", True), "notes": t.get("notes", ""), "ssh_port": t.get("ssh_port", 22),
         "jumphost": t.get("jumphost", ""), "checkmk_host": t.get("checkmk_host", ""),
+        "channel": config.channel_of(t),
         "status": status,
         "os": {"label": info.get("label"), "id": info.get("os_id"), "version": info.get("os_version"),
                "codename": info.get("codename"), "kernel": info.get("kernel"), "arch": info.get("arch"),
@@ -416,6 +561,22 @@ def _system_view(cfg, t, role, inv, hosts, plan):
         "blocked": blocked,
         "last": {k: v for k, v in h.items() if isinstance(v, dict)},
     }
+
+
+def _releases_open():
+    """Anzahl Staende im Test-Repo, die auf einen Test oder eine Freigabe warten."""
+    try:
+        from .release import data
+        d = data()
+        n = sum(1 for e in d["checkmk"].values() if e.get("status") in ("neu", "test_ok", "test_fehler")
+                and e.get("in_test", True))
+        for lst in d["os"].values():
+            if lst:
+                newest = max(lst)
+                n += 1 if lst[newest].get("status") in ("neu", "test_ok", "test_fehler") else 0
+        return n
+    except Exception:
+        return 0
 
 
 def overview(cfg):
@@ -461,6 +622,8 @@ def overview(cfg):
                  "last_sync": st.get("last_sync")},
         "external_run": _ext_lock_held(),
         "lab": bool(cfg.get("lab", {}).get("enabled")),
+        "labs": [_system_view(cfg, dict(t, role="labor"), "labor", inv, hosts, plan) for t in cfg.get("lab_systems", [])],
+        "releases_open": _releases_open(),
         "timers": {"state": ts},
         "setup": onboarding.checklist(cfg, timer_state=ts or ""),
     }
@@ -518,6 +681,168 @@ def repo_view(cfg, fresh=False, busy=False):
             "check": st.get("checkmk_check")}
     _REPO_CACHE.update(t=time.time(), data=data)
     return data
+
+
+def _snapshots_now(cfg, repo, busy):
+    """{profil: {'test': stand, 'freigabe': stand}} – live, waehrend eines Laufs aus dem gemerkten Stand."""
+    cached = load_state().get("repo_snapshots") or {}
+    res = {}
+    for pid, p in cfg["os_profiles"].items():
+        c = cached.get(pid) or {}
+        cur = {"test": c.get("test_current"), "freigabe": c.get("current")}
+        if not busy:
+            try:              # aptly nicht ansprechbar (z. B. gesperrt) -> gemerkter Stand
+                live = {"test": repo.current_snapshot(p, "test"), "freigabe": repo.current_snapshot(p, "freigabe")}
+                cur = {k: live[k] or cur[k] for k in cur}
+            except Exception:
+                pass
+        res[pid] = cur
+    return res
+
+
+def releases_view(cfg, busy=False):
+    """Daten fuer die Seite 'Freigaben': Inhalt beider Repos, Status, Regeln, Labor, Exporte."""
+    from . import archive
+    from .labtest import effective_mode, last_tests, next_step
+    from .labtest import overview as lab_overview
+    from .notify import cmk_audience
+    from .release import MODES, STATUS, Releases, data, fmt_snapshot, summary_text
+    repo = _repo(cfg)
+    rel = Releases(repo)
+    d = data()
+    inv = load_state().get("inventory", {})
+    cur = _snapshots_now(cfg, repo, busy)
+    lab_cmk = rel.lab_checkmk_possible()
+
+    def hist(e):
+        return list(reversed(e.get("history", [])))[:10]
+    cm = []
+    for e in sorted(d["checkmk"].values(), key=lambda e: (e["edition"] != cfg["checkmk"]["edition"],
+                                                          [-x for x in (vparse(e["version"]) or (0,))])):
+        if e.get("status") == "geloescht":
+            continue
+        gets, missing = cmk_audience(cfg, e, inv)
+        cm.append({"version": e["version"], "edition": e["edition"], "status": e.get("status"),
+                   "status_text": STATUS.get(e.get("status"), e.get("status")), "major": bool(e.get("major")),
+                   "in_test": e.get("in_test", True), "in_freigabe": e.get("status") == "freigegeben",
+                   "found": e.get("found"), "test": e.get("test"), "release": e.get("release"),
+                   "abort": e.get("abort"), "profiles": sorted(e.get("files", {})), "gets": gets, "missing": missing,
+                   "mode": effective_mode(cfg, "checkmk", e, lab_cmk),
+                   "next": next_step(cfg, "checkmk", e, lab_cmk), "history": hist(e)})
+    os_ = []
+    for pid, p in cfg["os_profiles"].items():
+        lst = d["os"].get(pid, {})
+        c = cur.get(pid) or {}
+        if not lst and not (c.get("test") or c.get("freigabe")):
+            continue
+        has_lab = rel.has_lab(pid)
+        entries = []
+        for sn, e in sorted(lst.items(), key=lambda kv: repo.snapshot_time(p, kv[0]) or "", reverse=True):
+            if e.get("status") == "geloescht":
+                continue
+            entries.append({"snapshot": sn, "label": fmt_snapshot(sn), "status": e.get("status"),
+                            "status_text": STATUS.get(e.get("status"), e.get("status")),
+                            "summary": summary_text(e), "packages": ((e.get("summary") or {}).get("packages") or [])[:15],
+                            "kernel": bool((e.get("summary") or {}).get("kernel")),
+                            "found": e.get("found"), "test": e.get("test"), "release": e.get("release"),
+                            "abort": e.get("abort"), "is_test": sn == c.get("test"), "is_freigabe": sn == c.get("freigabe"),
+                            "next": next_step(cfg, pid, e, has_lab) if e.get("status") not in ("ersetzt", "archiviert")
+                            else "", "history": hist(e)})
+        users = sorted(n for n, i in inv.items() if i.get("profile") == pid)
+        pol = config.release_policy(cfg, pid)
+        os_.append({"id": pid, "label": p.get("label", pid), "family": p["family"], "current": c, "lab": has_lab,
+                    "current_label": {k: fmt_snapshot(v) if v else "–" for k, v in c.items()},
+                    "users": users, "policy": pol, "mode": pol["mode"] if pol["mode"] != "nach_test" or has_lab
+                    else pol.get("ohne_labor", "manuell"), "entries": entries[:25]})
+    from .osprofiles import OS_LATEST
+    n = cfg["notify"]
+    return {
+        "edition": cfg["checkmk"]["edition"], "checkmk": cm, "os": os_, "busy": busy,
+        "modes": MODES, "status": STATUS,
+        "rules": {"release": cfg["release"], "retention": cfg["retention"], "labtest": cfg["labtest"],
+                  "notify": {k: n.get(k) for k in ("new_versions", "test_results", "remind_days", "os_major")},
+                  "os_latest": dict(OS_LATEST, **(n.get("os_latest") or {})), "lab_checkmk": lab_cmk},
+        "labs": lab_overview(cfg), "tests": last_tests(10),
+        "exports": archive.list_exports(repo),
+        "profiles": [{"id": pid, "label": p.get("label", pid), "family": p["family"]}
+                     for pid, p in cfg["os_profiles"].items()],
+        "os_majors": (load_state().get("os_majors") or {}).get("systems") or {},
+    }
+
+
+def apply_release_settings(cfg, data):
+    """Regeln, Aufbewahrung, Labortest und Meldungen aus der Weboberflaeche pruefen und uebernehmen."""
+    from .release import MODES
+
+    def num(v, lo, hi, what):
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            raise ValueError(f"{what}: Zahl erwartet")
+        if not lo <= v <= hi:
+            raise ValueError(f"{what}: {lo}–{hi}")
+        return v
+
+    def pol(src, dst, what, with_lab):
+        if "mode" in src:
+            if src["mode"] not in MODES:
+                raise ValueError(f"{what}: unbekannte Regel")
+            dst["mode"] = src["mode"]
+        if "wait_days" in src:
+            dst["wait_days"] = num(src["wait_days"], 0, 60, f"{what}: Wartezeit")
+        if with_lab and "ohne_labor" in src:
+            if src["ohne_labor"] not in ("manuell", "ungetestet"):
+                raise ValueError(f"{what}: ohne Labor nur manuell oder ungetestet")
+            dst["ohne_labor"] = src["ohne_labor"]
+        return dst
+    r = data.get("release") or {}
+    if r:
+        rr = cfg["release"]
+        pol(r.get("checkmk") or {}, rr["checkmk"], "Checkmk", False)
+        pol(r.get("os") or {}, rr["os"], "Betriebssysteme", True)
+        if "major_manual" in r:
+            rr["major_manual"] = bool(r["major_manual"])
+        if "os_profile" in r:
+            if not isinstance(r["os_profile"], dict):
+                raise ValueError("Regeln je Betriebssystem: Zuordnung erwartet")
+            new = {}
+            for pid, v in r["os_profile"].items():
+                if pid not in cfg["os_profiles"]:
+                    raise ValueError(f"Unbekanntes Betriebssystem: {pid}")
+                if v:
+                    new[pid] = pol(v, dict(rr["os"]), pid, True)
+            rr["os_profile"] = new
+    for kind in ("test", "freigabe"):
+        src = (data.get("retention") or {}).get(kind) or {}
+        dst = cfg["retention"][kind]
+        if "checkmk_versions" in src:
+            dst["checkmk_versions"] = num(src["checkmk_versions"], 1, 200, "Checkmk-Versionen")
+        if "os_snapshots" in src:
+            dst["os_snapshots"] = num(src["os_snapshots"], 1, 500, "OS-Staende")
+        if "max_age_days" in src:
+            dst["max_age_days"] = num(src["max_age_days"], 0, 3650, "Hoechstalter")
+    lt = data.get("labtest") or {}
+    for k in ("auto", "checkmk", "os", "major", "reset", "web_check"):
+        if k in lt:
+            cfg["labtest"][k] = bool(lt[k])
+    nt = data.get("notify") or {}
+    for k in ("new_versions", "test_results", "os_major"):
+        if k in nt:
+            cfg["notify"][k] = bool(nt[k])
+    if "remind_days" in nt:
+        cfg["notify"]["remind_days"] = num(nt["remind_days"], 0, 60, "Erinnerung")
+    if "os_latest" in nt:
+        from .osprofiles import OS_LATEST
+        if not isinstance(nt["os_latest"], dict):
+            raise ValueError("Neueste OS-Versionen: Zuordnung erwartet")
+        over = {}
+        for k, v in nt["os_latest"].items():
+            k, v = str(k).strip().lower(), str(v).strip()
+            if not re.fullmatch(r"[a-z][a-z0-9.-]{0,30}", k) or not re.fullmatch(r"\d+(\.\d+)?", v):
+                raise ValueError(f"Neueste OS-Version: {k}={v} (Beispiel ubuntu=26.04)")
+            if OS_LATEST.get(k) != v:
+                over[k] = v
+        cfg["notify"]["os_latest"] = over
 
 
 def _secret_exists(path):
@@ -620,7 +945,7 @@ def apply_settings(cfg, section, data):
     return changed
 
 
-def _system_from(data, cfg, current=None, master=False):
+def _system_from(data, cfg, current=None, master=False, lab=False):
     name = str(data.get("name", "")).strip()
     host = str(data.get("host", "")).strip()
     site = str(data.get("site", "")).strip()
@@ -629,9 +954,9 @@ def _system_from(data, cfg, current=None, master=False):
             raise ValueError(err)
     if master and not site:
         raise ValueError("Site-Name des Masters erforderlich")
-    others = {c["name"] for c in cfg["customers"] if c is not current}
-    if not master:
-        others.add(cfg["master"].get("name"))
+    others = config.all_names(cfg) - ({current["name"]} if current else set())
+    if master:
+        others.discard(cfg["master"].get("name"))
     if name in others:
         raise ValueError("Name existiert bereits")
     try:
@@ -647,6 +972,24 @@ def _system_from(data, cfg, current=None, master=False):
            "checkmk_host": str(data.get("checkmk_host", "")).strip()}
     if out["checkmk_host"] and not re.fullmatch(r"[A-Za-z0-9_.\-]+", out["checkmk_host"]):
         raise ValueError("Hostname in Checkmk: Buchstaben, Ziffern, _ . -")
+    if not lab:
+        ch = str(data.get("channel") or (current or {}).get("channel") or "freigabe")
+        if ch not in config.CHANNELS:
+            raise ValueError("Kanal: freigabe oder sofort")
+        out["channel"] = ch
+    if lab:
+        url = str(data.get("api_url", "")).strip()
+        if url and not re.fullmatch(r"https?://[^\s]+", url):
+            raise ValueError("REST-API-URL beginnt mit http:// oder https://")
+        out.update(api_url=url, api_user=str(data.get("api_user") or "").strip(),
+                   api_verify_tls=bool(data.get("api_verify_tls", True)),
+                   notes=str(data.get("notes", ""))[:500], enabled=bool(data.get("enabled", True)), role="labor")
+        if url and v_name(out["api_user"] or "-"):
+            raise ValueError("API-Benutzer angeben")
+        if url:
+            out["api_secret_file"] = (current or {}).get("api_secret_file") or \
+                str(SECRETS_DIR / f"labor-{name}-secret")
+        return out
     if master:
         url = str(data.get("api_url", "")).strip() or config.api_url_default(host, site)
         if not re.fullmatch(r"https?://[^\s]+", url):
@@ -900,9 +1243,14 @@ def api_overview(h, query):
 def api_system(h, name, query):
     cfg = h.app.cfg()
     ov = overview(cfg)
-    s = next((x for x in ([ov["master"]] if ov["master"] else []) + ov["customers"] if x["name"] == name), None)
+    s = next((x for x in ([ov["master"]] if ov["master"] else []) + ov["customers"] + ov["labs"]
+              if x["name"] == name), None)
     if not s:
         return h.error(404, "Unbekanntes System")
+    if s["role"] == "labor":
+        t = config.find_lab(cfg, name) or {}
+        s["api"] = {"url": t.get("api_url"), "user": t.get("api_user"), "verify_tls": t.get("api_verify_tls", True),
+                    "secret": bool(t.get("api_secret_file")) and _secret_exists(t["api_secret_file"])}
     if s["role"] == "master":
         m = cfg["master"]
         s["api"] = {"url": m.get("api_url"), "user": m.get("api_user"), "verify_tls": m.get("api_verify_tls", True),
@@ -963,7 +1311,7 @@ def api_master_update(h, query):
     d = h._body()
     with h.app.cfg_lock:
         cfg = h.app.cfg()
-        cfg["master"].update(_system_from(d, cfg, master=True))
+        cfg["master"].update(_system_from(d, cfg, current=cfg["master"], master=True))
         config.save(cfg)
     h.json({"ok": True})
 
@@ -976,7 +1324,7 @@ def api_master_test(h, query):
 
 def api_prepare(h, name, query):
     cfg = h.app.cfg()
-    t = config.find_customer(cfg, name) or (config.master_target(cfg) if cfg["master"].get("name") == name else None)
+    t = config.find_target(cfg, name)
     if not t:
         return h.error(404, "Unbekanntes System")
     log = Log(echo=False)
@@ -1099,6 +1447,126 @@ def api_lab(h, query):
             "edition": cfg["checkmk"]["edition"]})
 
 
+def api_releases(h, query):
+    busy = h.app.jobs.running() or _ext_lock_held()
+    h.json(releases_view(h.app.cfg(), busy=busy))
+
+
+def api_release_settings(h, query):
+    d = h._body()
+    with h.app.cfg_lock:
+        cfg = h.app.cfg()
+        apply_release_settings(cfg, d)
+        config.save(cfg)
+    h.json({"ok": True})
+
+
+def api_lab_create(h, query):
+    d = h._body()
+    with h.app.cfg_lock:
+        cfg = h.app.cfg()
+        t = config.new_lab()
+        t.update(_system_from(d, cfg, lab=True))
+        cfg.setdefault("lab_systems", []).append(t)
+        config.save(cfg)
+    if t.get("api_url") and d.get("api_secret"):
+        write_secret(t["api_secret_file"], str(d["api_secret"]))
+    h.json({"ok": True, "name": t["name"]})
+
+
+def api_lab_update(h, name, query):
+    d = h._body()
+    with h.app.cfg_lock:
+        cfg = h.app.cfg()
+        t = config.find_lab(cfg, name)
+        if not t:
+            return h.error(404, "Unbekanntes Labor-System")
+        t.update(_system_from(d, cfg, current=t, lab=True))
+        config.save(cfg)
+    if t.get("api_url") and d.get("api_secret"):
+        write_secret(t["api_secret_file"], str(d["api_secret"]))
+    h.json({"ok": True, "name": t["name"]})
+
+
+def api_lab_delete(h, name, query):
+    with h.app.cfg_lock:
+        cfg = h.app.cfg()
+        t = config.find_lab(cfg, name)
+        if not t:
+            return h.error(404, "Unbekanntes Labor-System")
+        cfg["lab_systems"].remove(t)
+        config.save(cfg)
+    update_state(lambda st: [st.get(k, {}).pop(name, None) for k in ("inventory", "hosts")])
+    h.json({"ok": True})
+
+
+def api_upload(h, query):
+    """Datei (Checkmk-Paket oder Export-Archiv) in Bloecken auf die Platte schreiben – fuer Import-Laeufe."""
+    cfg = h.app.cfg()
+    name = unquote(h.headers.get("X-Filename", "")).strip().split("/")[-1].split("\\")[-1]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,200}", name) or \
+            not re.search(r"\.(deb|rpm|tar|tar\.gz|tgz)$", name):
+        raise ValueError("Erlaubt sind Checkmk-Pakete (.deb/.rpm) und Exporte (.tar/.tar.gz)")
+    try:
+        size = int(h.headers.get("Content-Length") or 0)
+    except ValueError:
+        size = 0
+    if size <= 0 or size > UPLOAD_MAX:
+        raise ValueError("Dateigroesse fehlt oder ist zu gross")
+    d = upload_dir(cfg)
+    d.mkdir(parents=True, exist_ok=True)
+    for old in d.iterdir():                     # Reste aelter als einen Tag entfernen
+        try:
+            if time.time() - old.stat().st_mtime > 86400:
+                shutil.rmtree(old) if old.is_dir() else old.unlink()
+        except OSError:
+            pass
+    if shutil.disk_usage(d).free < size + (1 << 30):
+        raise RuntimeError("Nicht genug Platz auf dem Update-Server")
+    token = f"{secrets.token_hex(6)}/{name}"       # eigener Ordner: der Dateiname bleibt unveraendert
+    dest = d / token
+    dest.parent.mkdir(mode=0o750)
+    left = size
+    try:
+        with open(dest, "wb") as f:
+            while left > 0:
+                chunk = h.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    raise ValueError("Upload unvollstaendig")
+                f.write(chunk)
+                left -= len(chunk)
+    except Exception:
+        shutil.rmtree(dest.parent, ignore_errors=True)
+        raise
+    os.chmod(dest, 0o640)
+    h.json({"ok": True, "upload": token, "name": name, "size": size})
+
+
+def api_export_download(h, name, query):
+    from . import archive
+    if not archive.NAME_RE.match(name):
+        return h.error(400, "Ungueltiger Name")
+    f = archive.export_dir(_repo(h.app.cfg())) / name
+    if not f.is_file():
+        return h.error(404, "Nicht gefunden")
+    size = f.stat().st_size
+    h._headers(200, "application/gzip" if name.endswith(".gz") else "application/x-tar", size,
+               {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+    with open(f, "rb") as fh:
+        shutil.copyfileobj(fh, h.wfile, 1 << 20)
+
+
+def api_export_delete(h, name, query):
+    from . import archive
+    if not archive.NAME_RE.match(name):
+        return h.error(400, "Ungueltiger Name")
+    f = archive.export_dir(_repo(h.app.cfg())) / name
+    if not f.is_file():
+        return h.error(404, "Nicht gefunden")
+    f.unlink()
+    h.json({"ok": True})
+
+
 def api_logs(h, query):
     files = sorted(LOG_DIR.glob("*.log"), key=lambda f: f.stat().st_mtime, reverse=True)[:300]
     h.json([{"name": f.name, "size": f.stat().st_size, "mtime": f.stat().st_mtime,
@@ -1159,6 +1627,14 @@ ROUTES = [
     ("GET", r"/api/jobs/([0-9a-f-]+)", api_job),
     ("POST", r"/api/jobs/([0-9a-f-]+)/cancel", api_job_cancel),
     ("GET", r"/api/lab", api_lab),
+    ("GET", r"/api/releases", api_releases),
+    ("PUT", r"/api/releases/settings", api_release_settings),
+    ("POST", r"/api/labs", api_lab_create),
+    ("PUT", r"/api/labs/([A-Za-z0-9_.-]+)", api_lab_update),
+    ("DELETE", r"/api/labs/([A-Za-z0-9_.-]+)", api_lab_delete),
+    ("POST", r"/api/upload", api_upload),
+    ("GET", r"/api/exports/([A-Za-z0-9_.-]+)", api_export_download),
+    ("DELETE", r"/api/exports/([A-Za-z0-9_.-]+)", api_export_delete),
     ("GET", r"/api/logs", api_logs),
     ("GET", r"/api/logs/([^/]+)", api_log),
     ("GET", r"/api/help", api_help),

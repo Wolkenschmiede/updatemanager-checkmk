@@ -1,5 +1,26 @@
 # Änderungen
 
+## 0.5.0
+
+Etappe 4 – damit ist das Konzept Test-Repo/Freigabe-Repo komplett.
+
+- **Weboberfläche: Seite Freigaben** – Inhalt beider Repos mit Status, Labortest-Details, Freigabe (wer/wann/mit
+  oder ohne Test), betroffenen Systemen und nächstem Schritt; Knöpfe Freigeben (ohne Test nur mit Bestätigung und
+  Begründung), Zurückziehen, Labortest, Testergebnis, Verlauf; Regeln, Labortest, Teams-Meldungen und Aufbewahrung
+  einstellbar; Zähler in der Navigation; Hinweis auf der Übersicht
+- **Labor-Systeme und Update-Kanal in der Weboberfläche**: anlegen, bearbeiten, (de)aktivieren, löschen;
+  Kanal „Freigegeben“/„Sofort“ je Kunde und Master
+- **Checkmk-Paket hochladen** (Weboberfläche) ins Test- oder Freigabe-Repo – mit Signaturprüfung; Upload in Blöcken
+  mit Fortschritt
+- **Export** `repo-export`: Freigabe- oder Test-Repo, wahlweise ein Betriebssystem und/oder nur Checkmk, als tar
+  oder tar.gz – mit signiertem Manifest, signierten Prüfsummen, Schlüsseln und README; Download in der
+  Weboberfläche, die letzten 5 bleiben
+- **Import** `repo-import`: sicheres Entpacken, Signatur des Manifests (eigene Schlüssel oder `--schluessel`),
+  Prüfsummen, Herstellersignatur je Checkmk-Paket, signierte Paketliste je OS-Stand (apt) bzw. repomd-Signatur und
+  Herstellersignatur (rpm); Ziel Test-Repo oder direkt Freigabe-Repo
+- Als „wer“ steht bei Freigaben aus der Weboberfläche der angemeldete Benutzer
+- Terminal: Menü **f → x** (Export/Import)
+
 ## 0.4.8
 
 Etappe 3 auf dem Weg zu 0.5.0: **Labortest und Benachrichtigungen**.

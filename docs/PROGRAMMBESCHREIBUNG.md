@@ -1,6 +1,6 @@
 # updatemanager-checkmk – Programmbeschreibung
 
-Zentrale Updates für Checkmk-Satelliten · Stand: Version 0.4.8
+Zentrale Updates für Checkmk-Satelliten · Stand: Version 0.5.0
 
 ---
 
@@ -15,7 +15,7 @@ Die Kunden-Satelliten (Linux-VMs mit Checkmk Remote Site und Agent) und der Chec
 
 - **Alles zentral im NOC:** Repo, Programm, Kundenliste, Logs und Berichte liegen auf einem Update-Server. Auf den Kunden-VMs liegen keine Skripte und keine Zugangsdaten.
 - **Nur SSH zum Kunden:** Der Update-Server baut die Verbindung auf. Pakete laufen durch einen Reverse-Tunnel in dieser SSH-Verbindung.
-- **Erst testen, dann freigeben:** Neue Releases werden automatisch erkannt und ins Test-Repo (Repo 1) geladen. Zu den Kunden kommt nur, was im Freigabe-Repo (Repo 2) liegt – freigegeben manuell oder automatisch nach Regeln (nach bestandenem Labortest oder ungetestet, jeweils mit Wartezeit). Einzelne Kunden können im Kanal „Sofort“ ungetestet aus dem Test-Repo versorgt werden. Neue Stände werden nach dem Sync automatisch auf Labor-Systemen getestet (gleiches Verfahren wie im Wartungsfenster, danach Prüfung von Diensten, Version und Weboberfläche); Teams meldet neue Stände, Testergebnisse, wartende Freigaben und neue OS-Major-Versionen sofort. Manuelle Läufe sind jederzeit über Menü oder Weboberfläche möglich.
+- **Erst testen, dann freigeben:** Neue Releases werden automatisch erkannt und ins Test-Repo (Repo 1) geladen. Zu den Kunden kommt nur, was im Freigabe-Repo (Repo 2) liegt – freigegeben manuell oder automatisch nach Regeln (nach bestandenem Labortest oder ungetestet, jeweils mit Wartezeit). Einzelne Kunden können im Kanal „Sofort“ ungetestet aus dem Test-Repo versorgt werden. Neue Stände werden nach dem Sync automatisch auf Labor-Systemen getestet (gleiches Verfahren wie im Wartungsfenster, danach Prüfung von Diensten, Version und Weboberfläche); Teams meldet neue Stände, Testergebnisse, wartende Freigaben und neue OS-Major-Versionen sofort. Beide Repos lassen sich in der Weboberfläche übersehen und per Klick freigeben; als Archiv (tar/tar.gz, signiertes Manifest) exportieren und mit vollständiger Signaturprüfung wieder importieren. Manuelle Läufe sind jederzeit über Menü oder Weboberfläche möglich.
 - **Remote Sites vor Master:** Laut Checkmk-Doku werden zuerst alle Remote Sites aktualisiert und zuletzt der Master. Der Master wird nur aktualisiert, wenn alle Remote Sites erfolgreich waren.
 - **Kunden gleichzeitig:** Alle Kunden werden parallel aktualisiert (OS und Checkmk). Die Anzahl gleichzeitiger Kunden ist einstellbar (0 = alle).
 
