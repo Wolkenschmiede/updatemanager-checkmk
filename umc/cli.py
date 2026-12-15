@@ -35,6 +35,10 @@ Befehle:
   edition-switch EDITION alle Sites auf eine hoehere Edition umstellen (gleiche Version)
   checkmk-check          beim Hersteller nach neuen Checkmk-Versionen suchen und laden
   checkmk-fetch VERSION  bestimmte Checkmk-Version fuer alle Betriebssysteme ins Repo laden
+  checkmk-import DATEI   Checkmk-Paket von Hand aufnehmen (nur mit gueltiger Signatur; --profile ID)
+  verify-repo            Herstellersignaturen aller Pakete im Repo pruefen (Checkmk + rpm-Spiegel)
+  vendor-keys            Herstellerschluessel der rpm-Spiegel anzeigen; 'vendor-keys import PROFIL QUELLE'
+                         (https-Adresse oder Datei), 'vendor-keys reset PROFIL' (beim naechsten Sync neu laden)
   checkmk-list           Checkmk-Pakete im Repo mit Nutzung anzeigen
   checkmk-delete VERSION Checkmk-Paket aus dem Repo loeschen (--profile ID, --edition NAME)
   checkmk-cleanup        Checkmk-Pakete loeschen, die keine Site mehr braucht
@@ -105,6 +109,60 @@ def _lab_rollback(cfg, upd, only, version, flags):
         print(red("Bitte angeben, was zurueckgesetzt wird: --checkmk VERSION und/oder --os (und optional --clear-repo)"))
         return False
     return Lab(upd).rollback(only, version, flags["--os"], flags["--clear-repo"])
+
+
+def _vendor_keys(cfg, args):
+    from . import rpmsig
+    sub = args[0] if args else "list"
+    if sub == "list":
+        profs = [p for p in cfg["os_profiles"].values() if p["family"] != "apt"]
+        if not profs:
+            print("Keine rpm-Betriebssysteme (RHEL-Familie, SUSE) erfasst.")
+        for p in profs:
+            print(f"{p['id']}:")
+            for src in p.get("gpg_keys", []) or ["(keine Adresse hinterlegt)"]:
+                print(f"  Quelle      {src}")
+            fprs = rpmsig.pinned(p["id"])
+            for f in fprs:
+                print(f"  Schluessel  {f}")
+            if not fprs:
+                print("  Schluessel  noch nicht geladen (passiert beim naechsten Repo-Sync)")
+        return 0
+    if sub in ("import", "reset"):
+        if len(args) < (3 if sub == "import" else 2):
+            print(red("Aufruf: updatemanager-checkmk vendor-keys import PROFIL QUELLE | reset PROFIL"))
+            return 2
+        p = cfg["os_profiles"].get(args[1])
+        if not p or p["family"] == "apt":
+            print(red(f"Unbekanntes rpm-Profil: {args[1]}"))
+            return 2
+        if sub == "reset":
+            rpmsig.reset_keys(p["id"])
+            print(f"{p['id']}: Schluessel entfernt – werden beim naechsten Repo-Sync neu geladen und festgehalten.")
+            return 0
+        try:
+            keys = rpmsig.split_keys(rpmsig._load_source(args[2]))
+        except Exception as e:
+            print(red(f"Schluessel nicht lesbar: {e}"))
+            return 1
+        for fpr in keys:
+            print(f"  Fingerabdruck {fpr}")
+        if interactive_yes("Diese(n) Schluessel als Herstellerschluessel fuer " + p["id"] + " aufnehmen?"):
+            rpmsig.store_keys(p["id"], keys, args[2], Log(), allow_new=True)
+            print("Aufgenommen.")
+            return 0
+        print("Nicht aufgenommen.")
+        return 1
+    print(red("Aufruf: updatemanager-checkmk vendor-keys [list | import PROFIL QUELLE | reset PROFIL]"))
+    return 2
+
+
+def interactive_yes(question):
+    if not sys.stdin.isatty():
+        print(red("Nur interaktiv moeglich (Fingerabdruck bestaetigen)."))
+        return False
+    from .ui import ask_yes
+    return ask_yes(question, False)
 
 
 def _need(args, n, usage):
@@ -191,6 +249,8 @@ def main(argv):
             return tick(cfg)
         if cmd == "lab":
             return _lab_cli(cfg, args[1:])
+        if cmd == "vendor-keys":
+            return _vendor_keys(cfg, args[1:])
         if cmd == "lab-versions":
             from .lab import Lab
             log, remote, api, repo, upd = Ctx(cfg).tools()
@@ -258,6 +318,9 @@ def main(argv):
             "checkmk-check": ("checkmk-check", lambda u, r, a, rp, lg: _checkmk_check(cfg, u, a, rp)),
             "checkmk-fetch": ("checkmk-download", lambda u, r, a, rp, lg: _need(args, 1, "checkmk-fetch VERSION")
                               and "fehler" not in rp.fetch_version(args[1]).values()),
+            "checkmk-import": ("checkmk-import", lambda u, r, a, rp, lg: _need(args, 1, "checkmk-import DATEI")
+                               and rp.import_checkmk(args[1], prof_opt)),
+            "verify-repo": ("signaturen", lambda u, r, a, rp, lg: rp.verify_all() == 0),
             "checkmk-delete": ("repo-bereinigen", lambda u, r, a, rp, lg: _need(args, 1, "checkmk-delete VERSION")
                                and _checkmk_delete(cfg, rp, args[1], prof_opt, ed_opt)),
             "checkmk-cleanup": ("repo-bereinigen", lambda u, r, a, rp, lg: rp.cleanup_checkmk() >= 0),
@@ -284,6 +347,7 @@ def main(argv):
                 Notifier(cfg, log, flags["--dry-run"]).report(kind, ok, upd.reports, upd.blocked,
                                                               manual=bool(os.environ.get("UMC_MANUAL")))
         finally:
+            repo.flush_sig_alerts()
             log.info(f"Log: {log.path}")
             log.close()
         return 0 if ok else 1

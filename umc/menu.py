@@ -74,6 +74,7 @@ def run_job(ctx, kind, fn):
         if kind in ("maintenance", "update-os", "update-checkmk", "edition") and upd.reports:
             from .notify import Notifier
             Notifier(ctx.cfg, log, ctx.dry).report(kind, ok, upd.reports, upd.blocked, manual=True)
+        repo.flush_sig_alerts()
         print()
         print(green("Fertig.") if ok else red("Mit Fehlern beendet."), dim(f"Log: {log.path}") if log.path else "")
     except RuntimeError as e:
@@ -532,14 +533,23 @@ def profile_edit(ctx, p):
                 info.append(f"{i}) {e['dist']:<20} {e['url']}  [{' '.join(e.get('components', []))}]")
             else:
                 info.append(f"{i}) {e['name']:<12} {e['url']}  {'' if e.get('enabled', True) else yellow('(aus)')}")
+        if p["family"] != "apt":
+            from . import rpmsig
+            fprs = rpmsig.pinned(p["id"])
+            info.append(dim("Herstellerschluessel (Signaturpruefung): "
+                            + (", ".join(f[-16:] for f in fprs) if fprs else "noch nicht geladen")))
         k = menu(f"Profil {p['id']}", [
             ("1", "Eintrag bearbeiten"), ("2", "Eintrag hinzufuegen"), ("3", "Eintrag entfernen"),
             ("4", "Eintrag an/aus" if p["family"] != "apt" else "Komponenten aendern"),
             ("5", "Profil deaktivieren" if p.get("enabled", True) else "Profil aktivieren"),
-        ], info=info)
+        ] + ([("6", "Herstellerschluessel (Signaturpruefung der Pakete)")] if p["family"] != "apt" else []),
+            info=info)
         if k is None:
             ctx.save()
             return
+        if k == "6" and p["family"] != "apt":
+            vendor_keys_edit(ctx, p)
+            continue
         pick = None
         if k in ("1", "3", "4") and lst:
             n = ask("Nummer", validate=lambda x: None if x.isdigit() and 1 <= int(x) <= len(lst) else "Nummer")
@@ -567,6 +577,40 @@ def profile_edit(ctx, p):
         ctx.save()
 
 
+def vendor_keys_edit(ctx, p):
+    from . import rpmsig
+    while True:
+        fprs = rpmsig.pinned(p["id"])
+        info = [f"Quelle: {x}" for x in p.get("gpg_keys", [])] or [yellow("Keine Schluessel-Adresse hinterlegt")]
+        info += [f"Fingerabdruck: {f}" for f in fprs] or [dim("Noch nicht geladen – passiert beim naechsten Repo-Sync")]
+        info.append(dim("Fingerabdruecke einmal mit der Seite des Herstellers vergleichen."))
+        k = menu(f"Herstellerschluessel {p['id']}", [
+            ("1", "Adresse hinzufuegen (https://... oder Datei auf dem Update-Server)"),
+            ("2", "Adresse entfernen"),
+            ("3", "Schluessel jetzt laden und anzeigen"),
+            ("4", "Gespeicherte Schluessel verwerfen (beim naechsten Sync neu laden)"),
+        ], info=info)
+        if k is None:
+            return
+        if k == "1":
+            src = ask("Adresse oder Datei", validate=lambda x: None if x.startswith("https://") or x.startswith("/")
+                      else "https://... oder absoluter Dateipfad")
+            p.setdefault("gpg_keys", []).append(src)
+        elif k == "2" and p.get("gpg_keys"):
+            n = ask("Nummer", validate=lambda x: None if x.isdigit() and 1 <= int(x) <= len(p["gpg_keys"]) else "Nummer")
+            p["gpg_keys"].pop(int(n) - 1)
+        elif k == "3":
+            try:
+                rpmsig.ensure_keys(p, Log())
+                print(green("Geladen:"), ", ".join(rpmsig.pinned(p["id"])))
+            except rpmsig.VendorKeyError as e:
+                print(red(str(e)))
+            pause()
+        elif k == "4" and ask_yes("Gespeicherte Schluessel verwerfen?", False):
+            rpmsig.reset_keys(p["id"])
+        ctx.save()
+
+
 def master_version(cfg, api, upd):
     v, _ = api.version()
     if not v and cfg["master"].get("host"):
@@ -580,6 +624,8 @@ def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
     log.step("Systeme erfassen")
     upd.inventory_all()
     unreachable = [n for n, (st, _) in (upd.reports[-1][1].items() if upd.reports else []) if st is False]
+    log.step("Herstellersignaturen pruefen (Checkmk-Pakete in Ablage und Repo)")
+    sig_bad = repo.verify_store()
     log.step("Checkmk-Versionen pruefen")
     errs_before = log.errors
     res = repo.check_checkmk(master_version(cfg, api, upd))
@@ -602,7 +648,13 @@ def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
         update_state(_save)
     nt = Notifier(cfg, log, repo.dry)
     nt.new_majors([m for m in res.get("majors", []) if m in repo.all_versions()])
+    repo.flush_sig_alerts()             # eigene, sofortige Meldung (unabhaengig von 'nur bei Problemen')
     problems = []
+    if sig_bad < 0:
+        problems.append("Signaturpruefung der Checkmk-Pakete nicht moeglich (gpg vorhanden? Checkmk-Schluessel "
+                        "ladbar?) – betroffene Pakete werden nicht ausgerollt")
+    elif sig_bad:
+        problems.append(f"{sig_bad} Checkmk-Paket(e) ohne gueltige Signatur aussortiert")
     if not ok:
         problems.append("OS-Spiegel konnten nicht aktualisiert werden")
     if cmk_failed:

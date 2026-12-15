@@ -1,5 +1,25 @@
 # Änderungen
 
+## 0.4.6
+
+Etappe 1 auf dem Weg zu 0.5.0 (Test- und Freigabe-Repo): **nur Pakete mit gültiger Herstellersignatur**.
+
+- Checkmk-Signaturprüfung ist Pflicht – der Schalter `checkmk.verify_signature` entfällt (wird beim Laden entfernt)
+- Downloads landen erst in einer Quarantäne (`<repo>/quarantaene`) und kommen nur mit gültiger Signatur in die Ablage
+- Bestandsprüfung bei jedem Repo-Sync: Ablage und veröffentlichte Kopien aller Checkmk-Pakete; veränderte Dateien
+  werden aussortiert, aus dem Repo genommen und frisch beim Hersteller geladen
+- Unmittelbar vor jedem Checkmk-Update und Editionswechsel wird die veröffentlichte Datei erneut geprüft
+- rpm-Spiegel (RHEL-Familie, SUSE): jedes Paket wird mit `rpmkeys` gegen die Herstellerschlüssel geprüft; mit einem
+  ungültigen Paket wird der neue Stand nicht veröffentlicht. Schlüssel je Profil (Adresse oder Import), Fingerabdruck
+  wird beim ersten Laden festgehalten
+- rpm-Zielsysteme prüfen auch die Signatur von Checkmk (`gpgcheck=1` im Checkmk-Repo, Schlüssel kommt mit dem
+  Vorbereitungs-Skript); zypper importiert Schlüssel nicht mehr automatisch (`--gpg-auto-import-keys` entfernt)
+- Abgelehnte Pakete werden sofort per Teams gemeldet (unabhängig von „nur bei Problemen“) und als Checkmk-Service
+  *Updatemanager Signaturen* angezeigt
+- Neue Befehle: `verify-repo`, `checkmk-import DATEI`, `vendor-keys`
+- Korrektur: Die Prüfung des Update-Servers (Menü 9 → 1) zeigte den Zeitplan seit 0.4.4 fälschlich als inaktiv
+- Automatische Tests unter `tests/` (`python3 -m unittest discover -s tests -t .`)
+
 ## 0.4.5
 
 - Einrichtung in einem Durchgang: Nach den Einstellungen erledigt der Assistent Update-Server, REST-API-Test,

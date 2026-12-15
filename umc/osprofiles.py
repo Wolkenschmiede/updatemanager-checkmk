@@ -64,6 +64,32 @@ def cmk_tag(osr):
     return ""
 
 
+# Signaturschluessel von Checkmk auf rpm-Zielsystemen (kommt mit dem Vorbereitungs-Skript)
+CMK_KEY_RPM = "/etc/pki/rpm-gpg/RPM-GPG-KEY-checkmk"
+
+# ================================================================ Herstellerschluessel (rpm-Spiegel)
+# Mit diesen Schluesseln prueft der Update-Server jedes gespiegelte rpm-Paket. Beim ersten Laden wird der
+# Fingerabdruck festgehalten und im Log gezeigt – bitte einmal mit der Seite des Herstellers vergleichen.
+# Stimmt eine Adresse nicht: im Menue Repository -> Betriebssysteme aendern oder den Schluessel von einem
+# System dieses Betriebssystems importieren (/etc/pki/rpm-gpg/RPM-GPG-KEY-...).
+_EL_KEYS = {
+    "rocky": lambda m: [f"https://dl.rockylinux.org/pub/rocky/RPM-GPG-KEY-Rocky-{m}"],
+    "almalinux": lambda m: [f"https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-{m}"],
+    "ol": lambda m: [f"https://yum.oracle.com/RPM-GPG-KEY-oracle-ol{m}"],
+    "centos": lambda m: ["https://www.centos.org/keys/RPM-GPG-KEY-CentOS-Official-SHA256"],
+}
+
+
+def default_gpg_keys(p):
+    """Standard-Schluesseladressen fuer ein rpm-Profil (leer, wenn keine oeffentliche Adresse bekannt ist)."""
+    if p.get("family") == "dnf":
+        maker = _EL_KEYS.get(p.get("distro", ""))
+        return maker(_major(p.get("version"))) if maker else []
+    if p.get("family") == "zypper" and str(p.get("distro", "")).startswith("opensuse"):
+        return [f"https://download.opensuse.org/distribution/leap/{p.get('version', '')}/repo/oss/repodata/repomd.xml.key"]
+    return []
+
+
 # ================================================================ Standard-Spiegel (Katalog)
 _EL_REPOS = {
     "rocky": lambda m: [("baseos", f"https://dl.rockylinux.org/pub/rocky/{m}/BaseOS/x86_64/os/"),
@@ -120,6 +146,8 @@ def default_profile(osr):
             ]
         else:
             p["note"] = "SLES-Repos benoetigen SUSE-Zugangsdaten (SCC) – URLs inkl. Token im Menue eintragen."
+    if fam != "apt":
+        p["gpg_keys"] = default_gpg_keys(p)
     return p
 
 
@@ -151,9 +179,10 @@ ADAPTERS = {
     },
     "zypper": {
         "pm": "/usr/bin/zypper",
-        "upgrade": ("sudo zypper --non-interactive --gpg-auto-import-keys refresh && "
+        # ohne --gpg-auto-import-keys: neue Schluessel werden nie ungefragt vertraut
+        "upgrade": ("sudo zypper --non-interactive refresh && "
                     "sudo zypper --non-interactive update --auto-agree-with-licenses"),
-        "install": ("sudo zypper --non-interactive --gpg-auto-import-keys refresh && "
+        "install": ("sudo zypper --non-interactive refresh && "
                     "sudo zypper --non-interactive install --auto-agree-with-licenses {pkg}"),
         "reboot_check": "zypper needs-rebooting >/dev/null 2>&1; [ $? -eq 102 ] || test -f /run/reboot-needed",
         "pending": ("sudo zypper --non-interactive -q refresh >/dev/null 2>&1; "

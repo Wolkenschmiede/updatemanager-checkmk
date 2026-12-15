@@ -23,7 +23,15 @@ KEY_FILE = "Check_MK-pubkey.gpg"
 
 
 class SigError(Exception):
-    pass
+    """Paket hat keine gueltige Signatur von Checkmk."""
+
+
+class SigUnavailable(SigError):
+    """Pruefung gerade nicht moeglich (gpg/rpmkeys fehlt, Schluessel nicht ladbar) – sagt nichts ueber das Paket."""
+
+
+class KeyMismatch(SigUnavailable):
+    """Der geladene Checkmk-Schluessel hat einen unerwarteten Fingerabdruck."""
 
 
 def _norm(fpr):
@@ -60,7 +68,7 @@ class Verifier:
         if any(f in self.allowed for f in self.fingerprints()):
             return True
         if not shutil.which("gpg"):
-            raise SigError("gpg fehlt auf dem Update-Server (Paket gnupg)")
+            raise SigUnavailable("gpg fehlt auf dem Update-Server (Paket gnupg)")
         self.home.mkdir(parents=True, exist_ok=True)
         self.home.chmod(0o700)
         url = f"{base_url}/{KEY_FILE}"
@@ -68,19 +76,26 @@ class Verifier:
         try:
             key = self.fetch(url)
         except Exception as e:
-            raise SigError(f"Schluessel nicht ladbar: {e}")
+            raise SigUnavailable(f"Checkmk-Schluessel nicht ladbar: {e}")
         r = self._gpg("--import", data=key)
         if r.returncode not in (0, 2):
-            raise SigError("Schluessel konnte nicht importiert werden: " + r.stderr.decode(errors="replace")[-200:])
+            raise SigUnavailable("Schluessel konnte nicht importiert werden: " + r.stderr.decode(errors="replace")[-200:])
         fprs = self.fingerprints()
         ok = [f for f in fprs if f in self.allowed]
         if not ok:
             shutil.rmtree(self.home, ignore_errors=True)
-            raise SigError(f"Der geladene Schluessel hat einen unbekannten Fingerabdruck ({', '.join(fprs) or '-'}). "
+            raise KeyMismatch(f"Der geladene Schluessel hat einen unbekannten Fingerabdruck ({', '.join(fprs) or '-'}). "
                            f"Erwartet: {', '.join(self.allowed)}. Hat Checkmk den Schluessel gewechselt, den neuen "
                            "Fingerabdruck auf checkmk.com pruefen und unter checkmk.signing_fprs eintragen.")
         self.log.ok(f"  Checkmk-Schluessel {ok[0][-16:]} importiert (Fingerabdruck stimmt)")
         return True
+
+    def export_armored(self):
+        """Die erlaubten Schluessel als armored Text (fuer die Zielsysteme)."""
+        key = self._gpg("--armor", "--export", *self.allowed).stdout.decode()
+        if "BEGIN PGP PUBLIC KEY BLOCK" not in key:
+            raise SigUnavailable("Checkmk-Schluessel nicht im Schluesselbund")
+        return key
 
     # ------------------------------------------------------------ .deb
     @staticmethod
@@ -144,7 +159,7 @@ class Verifier:
     def verify_rpm(self, path):
         exe = shutil.which("rpmkeys")
         if not exe:
-            raise SigError("rpmkeys fehlt – RPM-Werkzeuge installieren (Menue 9 -> 2)")
+            raise SigUnavailable("rpmkeys fehlt – RPM-Werkzeuge installieren (Menue 9 -> 2)")
         key = self._gpg("--armor", "--export", *self.allowed).stdout
         with tempfile.TemporaryDirectory() as d:
             kf = Path(d) / "key.asc"

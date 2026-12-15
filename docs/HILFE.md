@@ -335,6 +335,7 @@ automatisch per Admin-Login (scp + sudo) oder von Hand ausgeführt werden und l�
 | OS-Erkennung | erkennt Ubuntu/Debian, EL-Familie und SUSE selbst |
 | sudo | nur Paketverwaltung (`apt-get`/`dnf`/`zypper`), `/usr/bin/omd`, `/usr/sbin/reboot` – Datei `/etc/sudoers.d/updatemanager-checkmk` |
 | Repo-Schlüssel | apt: `/etc/apt/keyrings/updatemanager-repo.asc`, rpm: `/etc/pki/rpm-gpg/RPM-GPG-KEY-updatemanager-checkmk` |
+| Checkmk-Schlüssel | nur rpm: `/etc/pki/rpm-gpg/RPM-GPG-KEY-checkmk` – dnf/zypper prüfen damit die Signatur von Checkmk (`gpgcheck=1`) |
 | Paketquellen | apt: `/etc/apt/sources.list.d/updatemanager.sources`, dnf: `/etc/yum.repos.d/updatemanager-checkmk.repo`, zypper: `/etc/zypp/repos.d/updatemanager-*.repo` – alle zeigen auf `127.0.0.1:3142`. Alte Quellen werden nach `/root/updatemanager-backup-sources/` verschoben |
 | Auto-Updates | `unattended-upgrades`, `apt-daily*`, `dnf-automatic`, `dnf-makecache` werden abgeschaltet – Updates kommen nur noch zentral |
 | Zeit | Zeitzone, NTP-Server (timesyncd oder chrony, falls eingestellt) |
@@ -362,6 +363,9 @@ automatisch per Admin-Login (scp + sudo) oder von Hand ausgeführt werden und l�
 | `updatemanager-checkmk checkmk-localcheck` | Status als Checkmk-Local-Check ausgeben (nutzt der Agent) |
 | `updatemanager-checkmk checkmk-check` | beim Hersteller nach neuen Checkmk-Versionen suchen und laden |
 | `updatemanager-checkmk checkmk-fetch 2.5.0p15` | bestimmte Checkmk-Version für alle Betriebssysteme ins Repo laden |
+| `updatemanager-checkmk checkmk-import DATEI` | Checkmk-Paket von Hand aufnehmen – nur mit gültiger Signatur (`--profile ID`) |
+| `updatemanager-checkmk verify-repo` | Herstellersignaturen aller Pakete prüfen (Checkmk-Pakete, veröffentlichte rpm-Stände) |
+| `updatemanager-checkmk vendor-keys` | Herstellerschlüssel der rpm-Spiegel anzeigen; `vendor-keys import PROFIL QUELLE`, `vendor-keys reset PROFIL` |
 | `updatemanager-checkmk checkmk-list` | Checkmk-Pakete im Repo mit Nutzung („behalten“ / „entbehrlich“) |
 | `updatemanager-checkmk checkmk-delete 2.5.0p12` | Checkmk-Paket löschen (`--profile ubuntu-noble`, `--edition community`) |
 | `updatemanager-checkmk checkmk-cleanup` | alle entbehrlichen Checkmk-Pakete löschen |
@@ -456,7 +460,8 @@ Fensterende übrig sind, wird kein neues System mehr begonnen. Laufende Updates 
 
 **Täglicher Repo-Sync** (Standard 05:30):
 Er erfasst alle Systeme, sucht neue Checkmk-Patches **und** Major-Versionen (alle neueren Zweige),
-lädt sie für jedes vorkommende Betriebssystem ins Repo (nur mit gültiger GPG-Signatur von Checkmk)
+lädt sie für jedes vorkommende Betriebssystem ins Repo (nur mit gültiger GPG-Signatur von Checkmk, über die
+Quarantäne – siehe „Signaturprüfung“), prüft den vorhandenen Bestand erneut
 und spiegelt die OS-Pakete. Installiert wird dabei nichts.
 Dabei entsteht jedes Mal ein datierter Repo-Stand (Snapshot), der für einen Rollback erhalten bleibt.
 
@@ -477,7 +482,8 @@ mit eigenem Spiegel:
 - Ubuntu, Debian, Rocky, Alma, Oracle, CentOS Stream und openSUSE Leap haben **öffentliche Standard-Spiegel**, die automatisch eingetragen werden.
 - **RHEL** und **SLES** brauchen eine Subscription: Repo-URLs (bei SLES inkl. Token) unter
   Menü 6 → 7 eintragen.
-- Für rpm-Systeme braucht der Update-Server `dnf` und `createrepo_c` (Menü 9 → 2 installiert sie).
+- Für rpm-Systeme braucht der Update-Server `dnf`, `createrepo_c` und `rpmkeys` (Menü 9 → 2 installiert sie) sowie den
+  Signaturschlüssel des Herstellers – bei RHEL/SLES von einem System importieren (siehe „Signaturprüfung“).
 - Profile, Spiegel-Adressen und einzelne Repos (z. B. `crb`, EPEL) lassen sich in Menü 6 → 7 anpassen.
 - Ein OS-Release-Upgrade (z. B. Ubuntu 22.04 → 24.04, RHEL 8 → 9) macht das Programm **nicht**. Es meldet aber,
   wenn eine neue Checkmk-Version für ein System nicht mehr angeboten wird.
@@ -510,10 +516,33 @@ Backup der Site, das vor jedem Update angelegt wird (`~svc-update/updatemanager-
 
 ---
 
-## Signaturprüfung der Checkmk-Pakete
+## Signaturprüfung (Herstellersignatur)
 
-Checkmk signiert seine Pakete mit dem *Check_MK Software Release Signing Key*. Jedes heruntergeladene Paket
-wird geprüft, bevor es ins Repo kommt:
+Ins Repo kommt nur, was der Hersteller signiert hat. Die Prüfung ist **Pflicht und nicht abschaltbar**.
+Abgelehnte Dateien werden nicht übernommen bzw. aus dem Repo genommen, zur Untersuchung nach
+`/srv/repo/quarantaene/abgelehnt/` verschoben (die letzten 5) und **sofort** per Teams gemeldet – auch wenn
+Teams sonst nur bei Problemen meldet. Zusätzlich steht der Checkmk-Service *Updatemanager Signaturen* 7 Tage
+auf CRIT.
+
+| Quelle | Was der Hersteller signiert | Wann geprüft |
+|---|---|---|
+| Checkmk-Pakete | jedes Paket (.deb: `_gpgbuilder`, .rpm: eingebettete Signatur) | beim Download (Quarantäne), bei jedem Repo-Sync (ganzer Bestand inkl. veröffentlichter Kopien) und unmittelbar vor jedem Update einer Site |
+| rpm-Spiegel (RHEL-Familie, SUSE) | jedes Paket | nach jedem Abgleich jedes neue Paket, alle 7 Tage der ganze Spiegel; mit einem ungültigen Paket wird der neue Stand **nicht** veröffentlicht |
+| apt-Spiegel (Ubuntu, Debian) | die Release-Datei mit den Prüfsummen aller Pakete | aptly prüft Signatur und Prüfsummen bei jedem Abgleich |
+
+Auf den Zielsystemen prüft die Paketverwaltung noch einmal: apt und dnf/zypper prüfen die Signatur des Repos,
+rpm-Systeme zusätzlich die Herstellersignatur jedes Pakets – ab 0.4.6 auch die von Checkmk
+(`gpgcheck=1`, Schlüssel kommt mit dem Vorbereitungs-Skript). Bestehende rpm-Systeme dafür einmal neu
+vorbereiten; die Vorprüfung weist darauf hin.
+
+Kann gerade nicht geprüft werden (gpg/rpmkeys fehlt, Schlüssel nicht ladbar), wird nichts übernommen und nichts
+ausgerollt – aber auch nichts aussortiert.
+
+Alles von Hand prüfen: `updatemanager-checkmk verify-repo`.
+
+### Checkmk-Pakete
+
+Checkmk signiert seine Pakete mit dem *Check_MK Software Release Signing Key*:
 
 - **.deb:** Die Signatur im Paket (`_gpgbuilder`) muss gültig sein, **und** jeder Teil des Pakets muss zu der
   signierten Liste passen. Ein verändertes oder zusätzlich eingeschleustes Teil fällt auf.
@@ -521,10 +550,26 @@ wird geprüft, bevor es ins Repo kommt:
 - Der öffentliche Schlüssel wird beim ersten Mal von download.checkmk.com geladen und nur akzeptiert, wenn sein
   Fingerabdruck stimmt: `B1E7 1065 75B7 23F0 0611 C612 434D AC48 C450 3261` (laut Checkmk-Doku).
 - Schlägt die Prüfung fehl, wird das Paket verworfen, im Log und per Teams gemeldet – die Systeme bleiben auf
-  ihrer Version.
+  ihrer Version. Liegt eine bereits geladene Datei verändert in der Ablage, wird sie aussortiert und frisch beim
+  Hersteller geladen.
 - Wechselt Checkmk irgendwann den Schlüssel: den neuen Fingerabdruck auf checkmk.com prüfen und in
   `conf/config.json` unter `checkmk.signing_fprs` eintragen (Liste, mehrere erlaubt).
-- Abschalten (nur für Tests): Menü **6 → 8** bzw. Einstellungen in der Weboberfläche.
+- Paket von Hand aufnehmen (z. B. aus dem Kundenportal geladen): `updatemanager-checkmk checkmk-import DATEI`
+  – nur mit gültiger Signatur, sonst wird es abgelehnt.
+
+### rpm-Spiegel: Schlüssel des Herstellers
+
+Für jedes rpm-Betriebssystem braucht der Update-Server den Signaturschlüssel des Herstellers. Für Rocky,
+AlmaLinux, Oracle Linux, CentOS Stream und openSUSE Leap ist eine Adresse hinterlegt; beim ersten Repo-Sync wird
+der Schlüssel geladen und sein **Fingerabdruck festgehalten** und im Log angezeigt. Diesen Fingerabdruck einmal mit
+der Seite des Herstellers vergleichen. Später geladene Schlüssel müssen dazu passen.
+
+- Anzeigen: `updatemanager-checkmk vendor-keys` bzw. Menü **6 → 7 → Profil → 6**
+- RHEL/SLES oder falsche Adresse: Schlüssel von einem System dieses Betriebssystems übernehmen, z. B.
+  `/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release` auf den Update-Server kopieren und
+  `updatemanager-checkmk vendor-keys import rhel-9 /pfad/zur/datei` (Fingerabdruck wird angezeigt und bestätigt)
+- Hersteller hat den Schlüssel gewechselt: neuen Schlüssel bewusst importieren (wie oben) oder
+  `vendor-keys reset PROFIL` – dann lädt der nächste Sync ihn neu und hält ihn fest.
 
 ---
 
@@ -612,6 +657,7 @@ Der Update-Server braucht dafür HTTPS-Zugang zu der Adresse in der Webhook-URL 
 | Updatemanager Wartungslauf | letzter Lauf OK | länger her als Zeitplan + 1 Tag / noch nie gelaufen | letzter Lauf mit Fehlern |
 | Updatemanager Systeme | kein System mit Fehler | – | mindestens ein System mit Fehler beim letzten Lauf |
 | Updatemanager Checkmk-Versionen | keine Blockade (zeigt neue Major-Versionen an) | Major-Update blockiert (Grund im Text) | – |
+| Updatemanager Signaturen | keine Ablehnung in den letzten 7 Tagen | – | Datei ohne gültige Herstellersignatur abgelehnt (7 Tage) |
 | Updatemanager Zeitplan | Info zum Wartungsfenster | – | – |
 
 ---
@@ -749,7 +795,10 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 /srv/repo/aptly/                aptly-Datenbank, Paket-Pool, veröffentlichtes Repo (public/)
 /srv/repo/aptly/public/rpm/     rpm-Spiegel je Profil (current -> Snapshot) und Checkmk-rpm-Repos
 /srv/repo/rpm-mirror/           Arbeitsverzeichnis der rpm-Spiegel
-/srv/repo/checkmk/<profil>/     heruntergeladene Checkmk-Pakete je Betriebssystem
+/srv/repo/checkmk/<profil>/     geprüfte Checkmk-Pakete je Betriebssystem (Ablage)
+/srv/repo/quarantaene/          Downloads vor der Signaturprüfung; abgelehnt/ = verworfene Dateien (die letzten 5)
+state/vendor-keys/<profil>/     Signaturschlüssel der Hersteller für die rpm-Spiegel
+state/sigcache/                 bereits geprüfte rpm-Pakete (Name, Größe, Zeit)
 ~/.ssh/svc-update               SSH-Schlüssel des Update-Servers
 ~/.config/updatemanager-checkmk/       Secrets (Automation-Secret, Download-Zugang, Teams, Web-Benutzer, Zertifikat)
 /etc/systemd/system/updatemanager-checkmk-*.{service,timer}   Zeitplan
@@ -801,7 +850,7 @@ Danach neu installieren wie im Schnellstart beschrieben.
 - `svc-update` hat nur sudo auf `apt-get`, `omd` und `reboot` und meldet sich nur per Schlüssel an.
   Hinweis: `omd` und `apt-get` sind trotzdem mächtig. Der Schutz liegt vor allem am Schlüssel.
 - Die Satelliten öffnen **keine** Verbindung nach außen. Der Tunnel besteht nur während eines Laufs.
-- Das Repo ist mit einem eigenen GPG-Schlüssel signiert, Checkmk-Pakete werden nur mit gültiger GPG-Signatur von Checkmk angenommen (siehe „Signaturprüfung der Checkmk-Pakete“).
+- Das Repo ist mit einem eigenen GPG-Schlüssel signiert. Ins Repo kommen nur Pakete mit gültiger Signatur des Herstellers (Checkmk, rpm-Distributionen) bzw. aus signierten Release-Dateien (apt) – siehe „Signaturprüfung“.
 - Secrets liegen nur in `~/.config/updatemanager-checkmk/` (Rechte 600), nie in `conf/` oder im Git.
 
 ---
@@ -822,14 +871,19 @@ Danach neu installieren wie im Schnellstart beschrieben.
 | `Es läuft bereits ein anderer … Vorgang` | ein Lauf ist aktiv (Timer?) · sonst `state/run.lock` prüfen |
 | „Major … blockiert“ | Grund steht dabei: OS wird von der neuen Version nicht unterstützt (OS-Upgrade nötig), Mindest-Patchstand nicht erreicht, Site auf anderem Zweig, falsche Edition |
 | „Kein aktives Repo-Profil“ | System neu erfasst, aber Spiegel noch nicht synchronisiert (Menü 6 → 1) oder Profil deaktiviert/ohne URLs (Menü 6 → 7) |
-| rpm-Spiegel schlägt fehl | `dnf`/`createrepo_c` installiert (Menü 9 → 2)? Repo-URL erreichbar? Bei RHEL/SLES Zugangsdaten/Token |
+| rpm-Spiegel schlägt fehl | `dnf`/`createrepo_c`/`rpmkeys` installiert (Menü 9 → 2)? Repo-URL erreichbar? Bei RHEL/SLES Zugangsdaten/Token |
+| `SIGNATUR UNGUELTIG` | Datei wurde abgelehnt (Teams-Meldung, `quarantaene/abgelehnt/`). Ursache: beschädigter Download, neuer Herstellerschlüssel oder Manipulation. Der bisherige Stand bleibt aktiv; der nächste Sync lädt neu |
+| „kein Signaturschluessel des Herstellers hinterlegt“ | rpm-Profil ohne Schlüssel – `vendor-keys import PROFIL DATEI` (siehe „Signaturprüfung“) |
+| „unbekannter Fingerabdruck“ | Der geladene Schlüssel passt nicht zum festgehaltenen. Auf der Seite des Herstellers prüfen, dann bewusst importieren |
+| „Signaturpruefung nicht moeglich“ | `gpg`/`rpmkeys` fehlen oder der Checkmk-Schlüssel ist nicht ladbar (download.checkmk.com erreichbar?) – es wird nichts übernommen und nichts ausgerollt |
+| Vorprüfung: „Checkmk-Signaturschluessel fehlt“ | rpm-System mit Vorbereitung vor 0.4.6 – Vorbereitung erneut ausführen |
 
 Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 8) · Timer: `systemctl list-timers 'updatemanager-checkmk-*'`
 · Ausgabe des Zeitplans: `journalctl -u updatemanager-checkmk-zeitplan`
 
 ---
 
-## Grenzen (Stand 0.4.5)
+## Grenzen (Stand 0.4.6)
 
 - **OS-Release-Upgrades** (z. B. Ubuntu 22.04 → 24.04) bleiben manuell.
 - Debian, EL-Familie und SUSE sind eingebaut, aber noch nicht an echten Systemen getestet.

@@ -13,7 +13,7 @@ from .common import (HOME, PREP_DIR, bold, dim, expand, green, now, parse_weekda
                      red, run, sudo_write, vbase, weekdays_de, yellow)
 from .config import (api_url_default, norm_time, v_host, v_name, v_site, v_site_opt, v_time,
                      v_weekdays)
-from .osprofiles import default_profile, edition_of_site_version
+from .osprofiles import CMK_KEY_RPM, default_profile, edition_of_site_version
 from .repo import PKG_DIR, Repo
 from .ui import ask, ask_choice, ask_int, ask_yes, header
 
@@ -206,6 +206,8 @@ def edit_repo(cfg):
         ("full", "Kompletter Spiegel (sehr gross, > 100 GB je Version)")], r["filter_mode"])
     r["keep_snapshots"] = ask_int("Wie viele Repo-Staende fuer Rollback behalten?", r["keep_snapshots"], 1, 100)
     r["sync_retries"] = ask_int("Wiederholungen bei Download-Fehlern", r["sync_retries"], 1, 10)
+    r["full_verify_days"] = ask_int("rpm-Spiegel: nach wie vielen Tagen alle Pakete erneut gegen die "
+                                    "Herstellersignatur pruefen?", r.get("full_verify_days", 7), 1, 90)
     edit_checkmk(cfg)
 
 
@@ -233,8 +235,7 @@ def edit_checkmk(cfg):
         print(dim("  Unabhaengig davon gilt immer: erst neuester Patch des alten Zweigs, nur ein Zweig pro Lauf."))
         raw = ask("Mindest-Patchstaende", cur, required=False, validate=_v_minpatch)
         ck["min_patch"] = dict(x.strip().split("=", 1) for x in raw.split(",") if "=" in x)
-    ck["verify_signature"] = ask_yes("Checkmk-Pakete nur mit gueltiger Checkmk-Signatur annehmen (empfohlen)?",
-                                     ck.get("verify_signature", True))
+    print(dim("  Checkmk-Pakete werden immer gegen die Signatur von Checkmk geprueft (nicht abschaltbar)."))
     ck["backup"] = ask_choice("Backup der Site vor dem Update", [
         ("no-past", "Konfiguration ohne Messdaten-Historie (schnell, empfohlen)"),
         ("full", "Komplett inkl. Historie (langsam, gross)"),
@@ -498,10 +499,10 @@ def system_check(cfg, log):
         except Exception as e:
             item(False, f"Repo {p['id']} per HTTP erreichbar ({url})", f"{e} – erst Repo synchronisieren?")
     if any(p["family"] != "apt" for p in repo.profiles()):
-        for prog in ("dnf", "createrepo_c"):
-            item(bool(shutil.which(prog)), f"Programm {prog} (fuer rpm-Spiegel)", "Einrichtung ausfuehren")
-    rc, out = run(["systemctl", "is-active", "updatemanager-checkmk-maintenance.timer"], mutating=False, quiet=True)
-    item(out.strip() == "active", "Zeitplan aktiv", "Menue 4")
+        for prog in ("dnf", "createrepo_c", "rpmkeys"):
+            item(bool(shutil.which(prog)), f"Programm {prog} (fuer rpm-Spiegel und Signaturpruefung)",
+                 "Einrichtung ausfuehren")
+    item(timer_state() == "neu", "Zeitplan aktiv", "Menue 4")
     return ok
 
 
@@ -582,6 +583,22 @@ cat > "$KEYFILE" <<'GPG'
 GPG
 chmod 644 "$KEYFILE"
 if [ "$FAMILY" != apt ]; then rpm --import "$KEYFILE" 2>/dev/null || true; fi
+# rpm-Systeme pruefen zusaetzlich die Signatur von Checkmk selbst (gpgcheck=1 im Checkmk-Repo)
+KEYFILE_CMK="@@CMKKEYFILE@@"
+if [ "$FAMILY" != apt ]; then
+  cat > "$KEYFILE_CMK" <<'GPG'
+@@CMKKEY@@
+GPG
+  if grep -q "BEGIN PGP PUBLIC KEY BLOCK" "$KEYFILE_CMK"; then
+    chmod 644 "$KEYFILE_CMK"
+    rpm --import "$KEYFILE_CMK" 2>/dev/null || true
+  else
+    rm -f "$KEYFILE_CMK"
+    echo "FEHLER: Signaturschluessel von Checkmk fehlt im Skript. Auf dem Update-Server zuerst einen"
+    echo "        Repo-Sync ausfuehren (laedt den Schluessel) und das Skript neu erzeugen."
+    exit 1
+  fi
+fi
 
 echo ">>> 4/7 Paketquellen auf das Repo (ueber SSH-Tunnel) umstellen"
 mkdir -p "$BK"
@@ -621,7 +638,7 @@ dnf)
     done
     echo "[umc-checkmk]"; echo "name=updatemanager-checkmk Checkmk"
     echo "baseurl=$REPO/rpm/$PROFILE/checkmk/"; echo "enabled=1"
-    echo "gpgcheck=0"; echo "repo_gpgcheck=1"; echo "gpgkey=file://$KEYFILE_RPM"
+    echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=file://$KEYFILE_RPM file://$KEYFILE_CMK"
   } > /etc/yum.repos.d/updatemanager-checkmk.repo
   ;;
 zypper)
@@ -630,8 +647,8 @@ zypper)
     printf '[umc-%s]\nname=updatemanager-checkmk %s %s\nbaseurl=%s/rpm/%s/current/%s/\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\n' \
       "$r" "$PROFILE" "$r" "$REPO" "$PROFILE" "$r" > "/etc/zypp/repos.d/updatemanager-$r.repo"
   done
-  printf '[umc-checkmk]\nname=updatemanager-checkmk Checkmk\nbaseurl=%s/rpm/%s/checkmk/\nenabled=1\nautorefresh=1\ntype=rpm-md\npkg_gpgcheck=0\nrepo_gpgcheck=1\ngpgkey=file://%s\n' \
-    "$REPO" "$PROFILE" "$KEYFILE_RPM" > /etc/zypp/repos.d/updatemanager-checkmk.repo
+  printf '[umc-checkmk]\nname=updatemanager-checkmk Checkmk\nbaseurl=%s/rpm/%s/checkmk/\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\npkg_gpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file://%s file://%s\n' \
+    "$REPO" "$PROFILE" "$KEYFILE_RPM" "$KEYFILE_CMK" > /etc/zypp/repos.d/updatemanager-checkmk.repo
   ;;
 esac
 
@@ -692,10 +709,17 @@ def prepare_script(cfg, t, log):
     if not pk:
         log.err("Kein oeffentlicher SSH-Schluessel – zuerst unter 'SSH & Tunnel' erzeugen.")
         return None
-    key = Repo(cfg, log).export_key()
+    repo = Repo(cfg, log)
+    key = repo.export_key()
     if not key:
         log.err("Repo-Signierschluessel fehlt – zuerst 'System einrichten' ausfuehren.")
         return None
+    try:
+        cmk_key = repo.checkmk_public_key()
+    except Exception as e:
+        cmk_key = ""
+        log.warn(f"Signaturschluessel von Checkmk nicht verfuegbar ({e}) – rpm-Systeme lassen sich damit nicht "
+                 "vorbereiten (Ubuntu/Debian schon). Erst einen Repo-Sync ausfuehren.")
     PREP_DIR.mkdir(parents=True, exist_ok=True)
     fname = f"updatemanager-vorbereiten-{t['name']}.sh"
     text = PREP_TEMPLATE
@@ -705,6 +729,7 @@ def prepare_script(cfg, t, log):
         "@@SVC_USER@@": cfg["ssh"]["user"], "@@TUNNEL_PORT@@": str(cfg["repo"]["tunnel_port"]),
         "@@NTP@@": cfg.get("ntp_server", ""), "@@TZ@@": cfg["schedule"]["timezone"],
         "@@RPM_CASES@@": _rpm_cases(cfg), "@@PUBKEY@@": pk, "@@REPOKEY@@": key.strip(),
+        "@@CMKKEYFILE@@": CMK_KEY_RPM, "@@CMKKEY@@": cmk_key.strip(),
     }.items():
         text = text.replace(k, v)
     path = PREP_DIR / fname

@@ -12,7 +12,7 @@ from .cmkapi import COMMENT
 from .common import (green, load_state, now, red, record, stamp, update_state, vbase,
                      vparse, window_info, yellow)
 from .config import master_target
-from .osprofiles import (DETECT_CMD, adapter, default_profile, edition_change_allowed,
+from .osprofiles import (CMK_KEY_RPM, DETECT_CMD, adapter, default_profile, edition_change_allowed,
                          edition_of_site_version, family_of, os_label, parse_os_release, profile_id,
                          repo_probe_path)
 
@@ -273,6 +273,12 @@ class Updater:
         rc, out = self.remote.out(t, "df -Pm / | awk 'NR==2{print $4}'")
         if rc == 0 and out.isdigit() and int(out) < 2048:
             warns.append(f"Nur {out} MB frei auf /")
+        if info["family"] != "apt" and need_site and t.get("site"):
+            # ab 0.4.6 prueft das Zielsystem auch die Checkmk-Signatur (Schluessel kommt mit der Vorbereitung)
+            rc, _ = self.remote.out(t, f"test -s {CMK_KEY_RPM}")
+            if rc:
+                warns.append("Checkmk-Signaturschluessel fehlt auf dem System – Vorbereitung erneut ausfuehren "
+                             "(strengere Signaturpruefung ab 0.4.6)")
         return errs, warns, info, prof
 
     def check_all(self, only=None):
@@ -432,6 +438,9 @@ class Updater:
             return True, f"bereits aktuell ({cur_base})"
         if not prof or target not in self.repo.repo_versions(prof):
             return self._fail(name, "checkmk", f"Checkmk {target} fuer {info['label']} nicht im Repo")
+        sig_ok, sig_msg = self.repo.verify_for_rollout(prof, ck["edition"], target)
+        if not sig_ok:
+            return self._fail(name, "checkmk", sig_msg)
 
         ad = adapter(info["family"])
         self.api.set_downtime(host, int(self.cfg["updates"]["downtime_min"]),
@@ -692,6 +701,9 @@ class Updater:
             return self._fail(name, "checkmk", "Vorpruefung: " + "; ".join(errs))
         cur_full = info["checkmk"]
         ck = self.cfg["checkmk"]
+        sig_ok, sig_msg = self.repo.verify_for_rollout(prof, new, ver)
+        if not sig_ok:
+            return self._fail(name, "checkmk", sig_msg)
         self.api.set_downtime(host, int(self.cfg["updates"]["downtime_min"]), f"{COMMENT}: Edition -> {new}")
         backup = None
         try:
@@ -753,6 +765,8 @@ class Updater:
         repo_new = Repo(cfg_new, self.log, self.dry)
         profs = {st["prof"]["id"]: st["prof"] for st in states.values() if st["prof"]}
         res = repo_new.fetch_version(ver, list(profs.values()))
+        self.repo.sig_failures.extend(repo_new.sig_failures)       # gemeinsam melden (cli: flush_sig_alerts)
+        repo_new.sig_failures = []
         missing = [pid for pid, r in res.items() if r != "ok"]
         if missing:
             self.log.err(f"Checkmk {ver} ({new}) nicht ladbar fuer: {', '.join(missing)} – Zugangsdaten/Lizenz pruefen")
@@ -775,6 +789,8 @@ class Updater:
                 results[m["name"]] = (None, "nicht gewechselt – nicht alle Remote Sites erfolgreich")
         finally:
             self.repo = repo_save
+            self.repo.sig_failures.extend(repo_new.sig_failures)   # gemeinsam melden (cli: flush_sig_alerts)
+            repo_new.sig_failures = []
         if all_ok and not self.dry:
             self.cfg["checkmk"]["edition"] = new
             config.save(self.cfg)
