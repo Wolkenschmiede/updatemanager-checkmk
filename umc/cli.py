@@ -72,6 +72,13 @@ Test-Repo (Repo 1) und Freigabe-Repo (Repo 2):
   test-result os PROFIL STAND ok|fehler
   auto-release           automatische Freigaben jetzt pruefen (laeuft sonst mit Repo-Sync und Wartungslauf)
 
+Export und Import (Archiv mit signiertem Manifest):
+  repo-export            Freigabe-Repo als Archiv nach <repo>/export/ (--repo test, --profile ID, --nur-checkmk,
+                         --format tar|tar.gz; Standard tar.gz). Die letzten 5 Exporte bleiben.
+  repo-import DATEI      Archiv pruefen und uebernehmen: Signatur des Manifests, Pruefsummen, Herstellersignaturen;
+                         Ziel Test-Repo (--repo freigabe: direkt freigeben). --schluessel FINGERABDRUCK: Export
+                         eines anderen Update-Servers (Fingerabdruck vorher abgleichen)
+
 Optionen:
   --only NAME[,NAME]     nur diese Kunden (bzw. den Master per Namen)
   --no-master            Master auslassen
@@ -315,6 +322,20 @@ def print_os_majors(cfg):
     return 0
 
 
+def _export(rp, kind, profile, only_checkmk, fmt):
+    from .archive import Exporter
+    try:
+        return Exporter(rp).export(kind, profile, only_checkmk, fmt) is not None
+    except ValueError as e:
+        print(red(str(e)))
+        return False
+
+
+def _import(rp, path, kind, trust, comment):
+    from .archive import Importer
+    return Importer(rp).run(path, kind, trust, comment)
+
+
 def _need(args, n, usage):
     if len(args) <= n:
         print(red(f"Aufruf: updatemanager-checkmk {usage}"))
@@ -369,14 +390,20 @@ def main(argv):
         print(f"updatemanager-checkmk {VERSION}")
         return 0
     flags = {f: f in args for f in ("--dry-run", "--force", "--no-master", "--os", "--clear-repo", "--ohne-test",
-                                     "--ohne-reset")}
+                                     "--ohne-reset", "--nur-checkmk")}
     args = [a for a in args if a not in flags]
     only_raw = _opt(args, "--only")
     prof_opt = _opt(args, "--profile")
     ed_opt = _opt(args, "--edition")
     cmk_opt = _opt(args, "--checkmk")
     comment = _opt(args, "--kommentar") or ""
-    repo_opt = _opt(args, "--repo") or "test"
+    repo_raw = _opt(args, "--repo")
+    repo_opt = repo_raw or "test"
+    fmt_opt = _opt(args, "--format") or "tar.gz"
+    trust_opt = _opt(args, "--schluessel")
+    if repo_raw and repo_raw not in ("test", "freigabe"):
+        print(red("--repo: test oder freigabe"))
+        return 2
     only = [x.strip() for x in only_raw.split(",") if x.strip()] if only_raw else None
     cmd = args[0] if args else "menu"
 
@@ -500,6 +527,10 @@ def main(argv):
                               and _rollback(rp, args[1], args[2])),
             "lab-rollback": ("labor", lambda u, r, a, rp, lg: _lab_rollback(cfg, u, only, cmk_opt, flags)),
             "labtest": ("labortest", lambda u, r, a, rp, lg: _labtest(u, args, flags)),
+            "repo-export": ("export", lambda u, r, a, rp, lg: _export(rp, repo_raw or "freigabe", prof_opt,
+                                                                       flags["--nur-checkmk"], fmt_opt)),
+            "repo-import": ("import", lambda u, r, a, rp, lg: _need(args, 1, "repo-import DATEI")
+                            and _import(rp, args[1], repo_opt, trust_opt, comment)),
             "edition-switch": ("edition", lambda u, r, a, rp, lg: u.edition_switch(args[1]) if len(args) > 1
                                else (print(red("Aufruf: updatemanager-checkmk edition-switch EDITION")) or False)),
         }

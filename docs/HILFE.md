@@ -381,6 +381,8 @@ automatisch per Admin-Login (scp + sudo) oder von Hand ausgeführt werden und l�
 | `updatemanager-checkmk web passwd [NAME]` | Benutzer der Weboberfläche anlegen / Passwort ändern |
 | `updatemanager-checkmk web tls` | HTTPS-Zertifikat erzeugen und HTTPS einschalten |
 | `updatemanager-checkmk web listen 0.0.0.0` | Weboberfläche im Netz erreichbar machen (`127.0.0.1` = nur lokal) |
+| `updatemanager-checkmk repo-export` | Repo als Archiv (Kapitel „Export und Import“) |
+| `updatemanager-checkmk repo-import DATEI` | Archiv prüfen und übernehmen |
 | `updatemanager-checkmk labtest` | offene Stände auf den Labor-Systemen testen (`labtest checkmk VERSION`, `labtest os PROFIL [STAND]`) |
 | `updatemanager-checkmk lab-systems` | Labor-Systeme und letzte Labortests |
 | `updatemanager-checkmk os-majors` | Systeme mit neuer OS-Major-Version (nur Hinweis) |
@@ -683,6 +685,57 @@ im Wartungsfenster.
 
 ---
 
+## Export und Import (Archiv)
+
+Ein Repo lässt sich als Archiv sichern oder auf einen anderen Update-Server übertragen – im Terminal
+(`repo-export`, `repo-import`, Menü **f → x**) oder in der Weboberfläche unter **Freigaben → Export und Import**.
+
+```
+updatemanager-checkmk repo-export                          # Freigabe-Repo komplett, tar.gz
+updatemanager-checkmk repo-export --profile ubuntu-noble   # nur ein Betriebssystem
+updatemanager-checkmk repo-export --nur-checkmk --format tar   # nur Checkmk-Pakete, ungepackt
+updatemanager-checkmk repo-export --repo test              # Test-Repo
+updatemanager-checkmk repo-import DATEI [--repo freigabe] [--schluessel FINGERABDRUCK] [--kommentar "…"]
+```
+
+Exporte liegen unter `<repo>/export/` (die letzten 5 bleiben) und lassen sich in der Weboberfläche
+herunterladen. Wer ein ZIP braucht, packt das Archiv einfach um – der Inhalt bleibt prüfbar.
+
+**Inhalt eines Exports**
+
+| Datei | Bedeutung |
+|---|---|
+| `manifest.json` + `.asc` | was drin ist: Checkmk-Versionen mit SHA256 und Status, OS-Stände, wer/wann – signiert mit dem Schlüssel des Repos |
+| `SHA256SUMS` + `.asc` | Prüfsummen der Checkmk-Pakete, der signierten Metadaten und der Freigabe-Protokolle |
+| `keys/` | öffentlicher Schlüssel des Repos (und von Checkmk) |
+| `repo/` | der veröffentlichte Stand – ein fertiges Paket-Repository, das sich auch direkt per Webserver ausliefern lässt |
+| `README.txt` | Inhalt und Prüfbefehle (`gpg --verify`, `sha256sum -c`) |
+
+Exportiert wird der Stand, den die Systeme sehen: je Betriebssystem der veröffentlichte Stand und die Checkmk-Pakete
+des Repos (beim Freigabe-Repo nur Freigegebenes, dazu die Freigabe-Protokolle).
+
+**Import – was geprüft wird.** Übernommen wird nur, was jede Prüfung besteht:
+
+1. Archiv sicher entpacken (keine absoluten Pfade, kein `..`, keine Geräte-Dateien).
+2. `manifest.json` und `SHA256SUMS` müssen von einem **vertrauenswürdigen Schlüssel** signiert sein: den eigenen
+   Repo-Schlüsseln oder dem mit `--schluessel` angegebenen Fingerabdruck (Export eines anderen Update-Servers –
+   den Fingerabdruck vorher auf einem zweiten Weg abgleichen, er steht im README des Archivs).
+3. **Checkmk-Pakete:** SHA256 laut Manifest **und** Signatur von Checkmk – genau wie bei jedem Download.
+4. **OS-Stände:** apt – Signatur der Release-Datei, Prüfsumme der Paketliste, SHA256 jedes Pakets; rpm – Signatur
+   der `repomd.xml` und Herstellersignatur jedes Pakets. Danach als neuer Stand ins Test-Repo.
+5. Ziel **Freigabe-Repo** (`--repo freigabe`, nur für Exporte eines Freigabe-Repos): danach direkt freigegeben
+   (manuell, ohne Labortest, mit Kommentar im Freigabe-Protokoll).
+
+Ein einzelnes Paket, das eine Prüfung nicht besteht, verwirft den ganzen OS-Stand; die Checkmk-Pakete werden
+einzeln geprüft. Was übernommen wurde, steht im Log.
+
+**Pakete hochladen (Weboberfläche):** Unter **Freigaben → Paket hochladen** lässt sich ein Checkmk-Paket
+(z. B. aus dem Kundenportal) ins Test- oder direkt ins Freigabe-Repo laden – mit derselben Signaturprüfung wie
+`checkmk-import`. Einzelne OS-Pakete lassen sich bewusst **nicht** hochladen: Ein .deb trägt keine eigene
+Herstellersignatur, OS-Pakete kommen deshalb nur über die Spiegel (signierte Metadaten) oder einen geprüften Import.
+
+---
+
 ## Signaturprüfung (Herstellersignatur)
 
 Ins Repo kommt nur, was der Hersteller signiert hat. Die Prüfung ist **Pflicht und nicht abschaltbar**.
@@ -877,8 +930,23 @@ Kommandozeile: `lab-versions` zeigt die älteren Versionen,
 ## Weboberfläche
 
 Alles, was das Menü kann, gibt es auch im Browser: Übersicht mit dem Master oben und den Kunden darunter
-(Version von VM und Remote Site, offene Updates und Zielversion), Verbindungen mit Details, Repository mit
-allen geladenen Checkmk-Paketen und OS-Ständen, Läufe mit Live-Ausgabe, Zeitplan, Einstellungen und diese Hilfe.
+(Version von VM und Remote Site, offene Updates und Zielversion), Verbindungen mit Details (Kunden, Master,
+Labor-Systeme, Update-Kanal), **Freigaben**, Repository mit allen geladenen Checkmk-Paketen und OS-Ständen,
+Läufe mit Live-Ausgabe, Zeitplan, Einstellungen und diese Hilfe.
+
+**Seite Freigaben** – alles zu Test-Repo (Repo 1) und Freigabe-Repo (Repo 2) an einer Stelle:
+
+| Bereich | Inhalt |
+|---|---|
+| Checkmk | je Version: Status, Labortest (mit Details je Labor-System), Freigabe (wer, wann, mit/ohne Test), in welchem Repo, welche Systeme sie betrifft, nächster Schritt; Knöpfe **Freigeben**, **Zurückziehen**, **Labortest**, **Testergebnis**, Verlauf |
+| je Betriebssystem | aktueller Stand im Test- und im Freigabe-Repo, alle Stände mit Änderungen (Pakete, neuer Kernel) und denselben Knöpfen |
+| Labor-Systeme | Liste, anlegen, letzte Labortests |
+| Export und Import | Archive erstellen, herunterladen, löschen, importieren (Upload mit Fortschritt) |
+| Regeln … | Freigabe-Regeln (Checkmk, OS, je Betriebssystem), Labortest, Teams-Meldungen, Aufbewahrung |
+
+Ohne bestandenen Test verlangt **Freigeben** eine Bestätigung und eine Begründung (steht im Freigabe-Protokoll).
+Als „wer“ wird der angemeldete Benutzer der Weboberfläche eingetragen. Die Zahl neben **Freigaben** in der
+Navigation zeigt, wie viele Stände auf einen Test oder eine Freigabe warten.
 Sie ist optional – das Terminal-Menü und der Zeitplan funktionieren unabhängig davon.
 
 ### Einschalten
@@ -926,7 +994,8 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 - Jede Aktion (Update, Repo-Sync, Löschen …) startet im Hintergrund genau den Befehl, den man auch im Terminal
   eingeben würde – mit Log unter `logs/` und denselben Sperren. Die Ausgabe erscheint live unter **Läufe & Logs**;
   der Lauf geht weiter, auch wenn der Browser geschlossen wird.
-- Jeder Lauf hat ein Zeitlimit (Repo-Sync 8 Std., Updates/Wartungslauf 12 Std., Prüfen 30 Min.) und lässt
+- Jeder Lauf hat ein Zeitlimit (Repo-Sync mit Labortest 12 Std., Updates/Wartungslauf 12 Std., Labortest, Export
+  und Import 10 Std., Prüfen 30 Min.) und lässt
   sich unter **Läufe & Logs** mit **Abbrechen** beenden. Ein Update mittendrin abzubrechen kann ein System halb
   aktualisiert zurücklassen – nur tun, wenn der Lauf wirklich hängt. Ein einzelner Spiegel-Abgleich bricht nach
   4 Stunden ab (Einstellung `repo.sync_timeout_min`). Ein Neustart des Dienstes
@@ -953,7 +1022,7 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 | 4 Zeitplan | Wartungsfenster (Tage, Uhrzeit, Zeitzone), Parallelität, Downtime-Dauer, Timer an/aus |
 | 5 SSH & Tunnel | Service-User, Schlüssel, Jumphost, Tunnel- und Repo-Port |
 | 6 Repository | synchronisieren, Systeme erfassen, OS-Stände (Freigabe/Rollback), Checkmk-Versionen, Betriebssysteme/Spiegel/Herstellerschlüssel, Einstellungen, 9 Checkmk-Pakete anzeigen/löschen |
-| f Freigaben | Übersicht beider Repos, Checkmk-Version bzw. OS-Stand freigeben, Testergebnis eintragen, Freigabe zurückziehen, Regeln, Aufbewahrung |
+| f Freigaben | Übersicht beider Repos, Checkmk-Version bzw. OS-Stand freigeben, Testergebnis eintragen, Freigabe zurückziehen, Regeln, Aufbewahrung, Labortest, **x** Export/Import |
 | 7 Updates | Vorprüfung, OS-/Checkmk-Update aller Systeme, kompletter Lauf, Edition wechseln |
 | 8 Logs | Protokolle der Läufe |
 | 9 System | Update-Server prüfen/einrichten, Assistent |
@@ -987,6 +1056,8 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 /srv/repo/rpm-mirror/           Arbeitsverzeichnis der rpm-Spiegel
 /srv/repo/checkmk/<profil>/     geprüfte Checkmk-Pakete je Betriebssystem (Ablage)
 /srv/repo/quarantaene/          Downloads vor der Signaturprüfung; abgelehnt/ = verworfene Dateien (die letzten 5)
+/srv/repo/export/               Exporte (Archive, die letzten 5)
+/srv/repo/import/, upload/      Arbeitsverzeichnis beim Import, Uploads der Weboberfläche (werden aufgeräumt)
 state/vendor-keys/<profil>/     Signaturschlüssel der Hersteller für die rpm-Spiegel
 state/sigcache/                 bereits geprüfte rpm-Pakete (Name, Größe, Zeit)
 ~/.ssh/svc-update               SSH-Schlüssel des Update-Servers
@@ -1049,6 +1120,8 @@ Danach neu installieren wie im Schnellstart beschrieben.
   Systeme neu vorbereitet werden).
 - Kunden im Kanal „Freigegeben“ vertrauen nur dem Freigabe-Schlüssel und bekommen nur Freigegebenes. Ins Repo kommen nur Pakete mit gültiger Signatur des Herstellers (Checkmk, rpm-Distributionen) bzw. aus signierten Release-Dateien (apt) – siehe „Signaturprüfung“.
 - Secrets liegen nur in `~/.config/updatemanager-checkmk/` (Rechte 600), nie in `conf/` oder im Git.
+- Importe vertrauen nur den eigenen Repo-Schlüsseln oder einem ausdrücklich angegebenen Fingerabdruck; jedes Paket
+  wird dabei erneut gegen die Herstellersignatur bzw. die signierte Paketliste geprüft.
 
 ---
 
@@ -1079,6 +1152,9 @@ Danach neu installieren wie im Schnellstart beschrieben.
 | Vorprüfung: „Checkmk-Signaturschluessel fehlt“ | rpm-System mit Vorbereitung vor 0.4.6 – Vorbereitung erneut ausführen |
 | Labortest „nicht möglich“ / *Test abgebrochen* | Labor-System nicht erreichbar, falsche Edition, oder es steht schon auf der Version und lässt sich nicht zurücksetzen (kein Backup des Produktivstands, über Zweige nur mit Basis-Backup). Labor-Site von Hand auf den Produktivstand bringen, dann `labtest checkmk VERSION` |
 | Labortest: „Weboberflaeche antwortet nicht“ | Apache der Site läuft nicht oder nur HTTPS ohne `curl` auf dem Labor-System – Site prüfen oder die Prüfung in Menü l → 3 abschalten |
+| Import: „diesem Schluessel wird nicht vertraut“ | Export eines anderen Update-Servers – Fingerabdruck abgleichen und mit `--schluessel` (bzw. im Import-Dialog) angeben |
+| Import: „passt nicht zur signierten Paketliste“ | Archiv beschädigt oder verändert – der OS-Stand wird nicht übernommen; Archiv neu erstellen bzw. übertragen |
+| Upload bricht ab | Verbindung (SSH-Tunnel) unterbrochen oder zu wenig Platz unter `/srv/repo` – große Archive besser per scp kopieren und `repo-import` im Terminal |
 | Labortest: „Updates sind danach noch offen“ | Paketquelle des Labor-Systems zeigt nicht nur auf das Test-Repo, oder Pakete werden zurückgehalten (`apt-mark showhold`) |
 
 Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 8) · Timer: `systemctl list-timers 'updatemanager-checkmk-*'`
@@ -1086,10 +1162,12 @@ Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 8) · Timer: `systemctl li
 
 ---
 
-## Grenzen (Stand 0.4.8)
+## Grenzen (Stand 0.5.0)
 
 - **OS-Release-Upgrades** (z. B. Ubuntu 22.04 → 24.04) bleiben manuell – der Update-Manager meldet nur, wo eine
   neue Major-Version verfügbar ist.
+- Export: je Betriebssystem der aktuell veröffentlichte Stand (keine älteren Stände). Ein Import legt einen neuen
+  Stand an; das Freigabe-Repo des Ziels ändert sich nur mit `--repo freigabe`.
 - Der Labortest prüft Update, Dienste, Weboberfläche und optional die REST-API. Fachliche Tests (z. B. ob alle
   Checks eines Kunden laufen) ersetzt er nicht – dafür gibt es die Wartezeit und das manuelle Testergebnis.
 - Debian, EL-Familie und SUSE sind eingebaut, aber noch nicht an echten Systemen getestet.
