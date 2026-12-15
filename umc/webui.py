@@ -563,6 +563,22 @@ def _system_view(cfg, t, role, inv, hosts, plan):
     }
 
 
+def _safe_todo(cfg):
+    try:
+        from .overview import todo
+        return todo(cfg)
+    except Exception as e:          # Anzeige darf nie an der Liste scheitern
+        return [{"level": "warn", "text": f"Liste nicht ermittelbar: {e}", "hint": "", "cli": "", "web": ""}]
+
+
+def _safe_next_run(cfg):
+    try:
+        from .overview import next_run_text
+        return next_run_text(cfg)
+    except Exception:
+        return ""
+
+
 def _releases_open():
     """Anzahl Stände im Test-Repo, die auf einen Test oder eine Freigabe warten."""
     try:
@@ -623,6 +639,7 @@ def overview(cfg):
         "external_run": _ext_lock_held(),
         "lab": bool(cfg.get("lab", {}).get("enabled")),
         "labs": [_system_view(cfg, dict(t, role="labor"), "labor", inv, hosts, plan) for t in cfg.get("lab_systems", [])],
+        "todo": _safe_todo(cfg), "next_run": _safe_next_run(cfg),
         "releases_open": _releases_open(),
         "timers": {"state": ts},
         "setup": onboarding.checklist(cfg, timer_state=ts or ""),
@@ -684,21 +701,8 @@ def repo_view(cfg, fresh=False, busy=False):
 
 
 def _snapshots_now(cfg, repo, busy):
-    """{profil: {'test': stand, 'freigabe': stand}} – live, während eines Laufs aus dem gemerkten Stand."""
-    cached = load_state().get("repo_snapshots") or {}
-    res = {}
-    for pid, p in cfg["os_profiles"].items():
-        c = cached.get(pid) or {}
-        cur = {"test": c.get("test_current"), "freigabe": c.get("current")}
-        if not busy:
-            try:              # aptly nicht ansprechbar (z. B. gesperrt) -> gemerkter Stand
-                live = {"test": repo.current_snapshot(p, "test"), "freigabe": repo.current_snapshot(p, "freigabe")}
-                cur = {k: live[k] or cur[k] for k in cur}
-            except Exception:
-                pass
-        res[pid] = cur
-    return res
-
+    from .overview import snapshots_now
+    return snapshots_now(cfg, repo, busy)
 
 def releases_view(cfg, busy=False):
     """Daten für die Seite 'Freigaben': Inhalt beider Repos, Status, Regeln, Labor, Exporte."""
@@ -755,8 +759,16 @@ def releases_view(cfg, busy=False):
                     "users": users, "policy": pol, "mode": pol["mode"] if pol["mode"] != "nach_test" or has_lab
                     else pol.get("ohne_labor", "manuell"), "entries": entries[:25]})
     from .osprofiles import OS_LATEST
+    from .overview import repo_listing
+    from .release import PRESETS, current_preset, rules_text
     n = cfg["notify"]
+    try:
+        listing = repo_listing(cfg, repo, cur)
+    except Exception as e:
+        listing = {"repo1": [], "repo2": [], "error": str(e)}
     return {
+        "listing": listing, "rules_text": rules_text(cfg), "preset": current_preset(cfg),
+        "presets": [{"key": k, "title": t, "desc": d} for k, (t, d, _) in PRESETS.items()],
         "edition": cfg["checkmk"]["edition"], "checkmk": cm, "os": os_, "busy": busy,
         "modes": MODES, "status": STATUS,
         "rules": {"release": cfg["release"], "retention": cfg["retention"], "labtest": cfg["labtest"],
@@ -772,7 +784,11 @@ def releases_view(cfg, busy=False):
 
 def apply_release_settings(cfg, data):
     """Regeln, Aufbewahrung, Labortest und Meldungen aus der Weboberfläche prüfen und übernehmen."""
-    from .release import MODES
+    from .release import MODES, PRESETS, apply_preset
+    if data.get("preset"):
+        if data["preset"] not in PRESETS:
+            raise ValueError("Unbekannte Voreinstellung")
+        apply_preset(cfg, data["preset"])
 
     def num(v, lo, hi, what):
         try:

@@ -186,8 +186,7 @@ function renderLogin(msg) {
 
 /* ================================================================ Rahmen */
 const NAV = [
-  ["#/", "i-grid", "Übersicht"], ["#/systems", "i-net", "Verbindungen"], ["#/releases", "i-check", "Freigaben"],
-  ["#/repo", "i-box", "Repository"],
+  ["#/", "i-grid", "Übersicht"], ["#/releases", "i-check", "Freigaben"], ["#/systems", "i-net", "Systeme"],
   ["#/runs", "i-play", "Läufe & Logs"], ["#/schedule", "i-clock", "Zeitplan"], ["#/settings", "i-gear", "Einstellungen"],
   ["#/help", "i-book", "Hilfe"],
 ];
@@ -279,8 +278,8 @@ const ROUTES = [
   [/^#?\/?$/, () => pageDashboard()],
   [/^#\/systems$/, () => pageSystems()],
   [/^#\/systems\/(.+)$/, m => pageSystem(decodeURIComponent(m[1]))],
-  [/^#\/repo$/, () => pageRepo()],
-  [/^#\/releases$/, () => pageReleases()],
+  [/^#\/repo$/, () => { location.replace("#/settings/spiegel"); }],
+  [/^#\/releases(?:\/(\w+))?$/, m => pageReleases(m[1])],
   [/^#\/runs$/, () => pageRuns()],
   [/^#\/runs\/([0-9a-f-]+)$/, m => pageRuns(m[1])],
   [/^#\/logs\/(.+)$/, m => pageRuns(null, decodeURIComponent(m[1]))],
@@ -387,13 +386,24 @@ function noticesList(ov) {
     ov.checkmk.major_auto ? "Wird nach den Regeln automatisch eingespielt." : "Automatische Major-Updates sind aus."]);
   for (const [v, pids] of Object.entries(ov.checkmk.unsupported || {})) items.push(["amber", `Checkmk ${v} gibt es nicht für ${pids.join(", ")}`, "Dafür ist ein OS-Upgrade nötig."]);
   if (ov.runs.repo_sync && ov.runs.repo_sync.ok === false) items.push(["bad", `Repo-Aktualisierung fehlgeschlagen ${ago(ov.runs.repo_sync.time)}`, null]);
-  if (ov.releases_open) items.push(["info", `${ov.releases_open} Stand/Stände im Test-Repo warten auf Labortest oder Freigabe`, "Seite Freigaben"]);
   if (!items.length) return h("div", { class: "empty", text: "Keine Hinweise – alles in Ordnung." });
   return h("ul", { class: "list" }, items.map(([k, t, sub]) => h("li", {},
     h("span", { class: `sym ${k}`, text: k === "bad" ? "■" : k === "info" ? "◆" : "▲" }),
     h("div", { class: "grow" }, h("div", { text: t }), sub ? h("div", { class: "small mute", text: sub }) : null))));
 }
 
+function todoPanel(ov) {
+  const items = (ov.todo || []).filter(i => i.web !== "#/");          // Einrichtung zeigt das Panel darunter
+  const sym = { bad: "■", warn: "▲", info: "◆" };
+  return h("div", { class: "panel" },
+    h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "Wartet auf dich" }),
+      h("p", { text: ov.next_run ? `Nächstes Wartungsfenster: ${ov.next_run}` : "" }))),
+    items.length ? h("ul", { class: "list" }, items.map(i => h("li", {},
+      h("span", { class: `sym ${i.level === "warn" ? "amber" : i.level}`, text: sym[i.level] }),
+      h("div", { class: "grow" }, h("div", { text: i.text }), i.hint ? h("div", { class: "small mute", text: i.hint }) : null),
+      i.web ? h("a", { class: "btn sm", href: i.web, text: i.web === "#/releases" ? "Zu den Freigaben" : "Ansehen" }) : null)))
+      : h("div", { class: "empty", text: "Nichts zu tun – alles läuft automatisch." }));
+}
 function setupPanel(ov) {
   const items = ov.setup || [];
   const open = items.filter(i => !i.ok);
@@ -450,7 +460,7 @@ async function pageDashboard() {
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", { text: "Letzte Läufe" }),
         h("a", { href: "#/runs", class: "small", text: "Alle Läufe" })), recentRuns(ov)));
     content.replaceChildren(ov.external_run ? h("div", { class: "banner amber" }, "Gerade läuft ein Vorgang aus dem Zeitplan oder im Terminal.") : "",
-      head, setupPanel(ov), strip, topo, h("div", { class: "stack" }, h("div"), side));
+      head, todoPanel(ov), setupPanel(ov), strip, topo, h("div", { class: "stack" }, h("div"), side));
     const fill = content.querySelector(".setup-fill");
     if (fill) fill.style.width = fill.dataset.pct + "%";
   };
@@ -473,7 +483,7 @@ function recentRuns(ov) {
 
 /* ================================================================ Seite: Verbindungen */
 async function pageSystems() {
-  crumbs("Verbindungen");
+  crumbs("Systeme");
   const ov = await refreshOverview();
   const all = [ov.master, ...ov.customers, ...(ov.labs || [])].filter(Boolean);
   const q = h("input", { type: "text", placeholder: "Suchen: Name, Adresse, Betriebssystem …", "aria-label": "Suchen" });
@@ -498,7 +508,7 @@ async function pageSystems() {
   q.addEventListener("input", draw); sel.addEventListener("change", draw);
   $("#content").replaceChildren(
     h("div", { class: "page-head" },
-      h("div", {}, h("h1", { text: "Verbindungen" }), h("p", { text: "Alle Systeme, die der Update-Server per SSH erreicht. Ein Klick zeigt Details, Verlauf und Aktionen." })),
+      h("div", {}, h("h1", { text: "Systeme" }), h("p", { text: "Master, Kunden und Labor-Systeme – alles, was der Update-Server per SSH aktualisiert. Ein Klick zeigt Details, Verlauf und Aktionen." })),
       h("div", { class: "actions" },
         ov.master ? null : h("button", { class: "btn", text: "Master eintragen", onclick: () => editSystem(null, true) }),
         h("button", { class: "btn", text: "Labor-System anlegen", onclick: () => editSystem(null, false, true) }),
@@ -579,7 +589,7 @@ async function editSystem(s, isMaster, isLab) {
 /* ================================================================ Seite: ein System */
 async function pageSystem(name) {
   const s = await api("GET", `/api/systems/${encodeURIComponent(name)}`);
-  crumbs("Verbindungen", s.name);
+  crumbs("Systeme", s.name);
   const only = { only: [s.name] };
   const isM = s.role === "master";
   const isL = s.role === "labor";
@@ -624,7 +634,7 @@ async function pageSystem(name) {
       h("dt", { text: "Offene Updates" }), h("dd", {}, osCell(os).lastChild),
       h("dt", { text: "Kernel" }), h("dd", { class: "mono", text: os.kernel || "–" }),
       h("dt", { text: "Architektur" }), h("dd", { text: os.arch || "–" }),
-      h("dt", { text: "Repo-Profil" }), h("dd", {}, h("a", { href: "#/repo", class: "mono", text: os.profile || "–" })))
+      h("dt", { text: "Repo-Profil" }), h("dd", {}, h("a", { href: "#/settings/spiegel", class: "mono", text: os.profile || "–" })))
       : h("p", { class: "mute", text: "Noch keine Daten – »Erfassen« starten." })));
   const hist = Object.entries(s.last);
   const histPanel = h("div", { class: "panel" },
@@ -698,8 +708,8 @@ async function secretDialog(kind, title, text, placeholder) {
 }
 
 /* ================================================================ Seite: Repository */
-async function pageRepo() {
-  crumbs("Repository");
+async function pageRepo(prefix) {
+  crumbs("Einstellungen", "Repository & Spiegel");
   const [rp, ov] = await Promise.all([api("GET", "/api/repo?fresh=1"), refreshOverview()]);
   const content = $("#content");
   const targets = {};
@@ -708,8 +718,8 @@ async function pageRepo() {
   }
   const removable = rp.checkmk.filter(u => u.removable);
   const head = h("div", { class: "page-head" },
-    h("div", {}, h("h1", { text: "Repository" }),
-      h("p", { text: "Was der Update-Server für die Systeme bereithält: Checkmk-Pakete je Betriebssystem und gespiegelte OS-Updates. Die Systeme holen alles über den SSH-Tunnel von hier." })),
+    h("div", {}, h("h2", { text: "Repository & Spiegel" }),
+      h("p", {}, "Technische Sicht: Checkmk-Pakete je Betriebssystem, gespiegelte OS-Quellen, Speicherplatz. Was die Kunden bekommen, steht unter ", h("a", { href: "#/releases", text: "Freigaben" }), ".")),
     h("div", { class: "actions" },
       h("button", { class: "btn", onclick: () => startJob({ cmd: "checkmk-check" }) }, "Nach neuen Versionen suchen"),
       h("button", { class: "btn", onclick: fetchDialog }, "Version laden"),
@@ -774,7 +784,7 @@ async function pageRepo() {
   if (!rp.snapshots_live) banners.push(h("div", { class: "banner amber" },
     `Gerade läuft ein Vorgang, der das Repository sperrt. Die Repo-Stände zeigen den Stand vom ${fmtTime(rp.snapshots_time, true)}.`));
   const osPanels = rp.profiles.map(p => profilePanel(p));
-  content.replaceChildren(head, ...banners, h("div", { class: "stack" }, cmk,
+  content.replaceChildren(...(prefix || []), head, ...banners, h("div", { class: "stack" }, cmk,
     h("div", { class: "cols-2" }, sync, disk),
     h("div", { class: "page-head" }, h("div", {}, h("h1", { text: "Betriebssysteme" }),
       h("p", { text: "Für jedes erkannte Betriebssystem spiegelt der Update-Server die nötigen Pakete. Jeder Abgleich ergibt einen Stand; ältere Stände lassen sich wieder veröffentlichen." })),
@@ -835,27 +845,6 @@ async function deletePkg(u) {
 }
 
 /* ================================================================ Seite: Freigaben (Test-Repo -> Freigabe-Repo) */
-const RTAG = { neu: "info", im_test: "amber", test_ok: "ok", test_fehler: "bad", freigegeben: "ok", zurueckgezogen: "bad" };
-const OPEN_R = new Set(["neu", "test_ok", "test_fehler", "zurueckgezogen", "im_test"]);
-function stTag(e) { return h("span", { class: `tag ${RTAG[e.status] || ""}`, text: e.status_text || e.status }); }
-function testCell(e) {
-  const t = e.test;
-  const parts = [];
-  if (t) parts.push(h("span", { class: `tag ${t.ok ? "ok" : "bad"}`, text: t.ok ? "bestanden" : "fehlgeschlagen" }), " ",
-    h("span", { class: "small mute", text: `${fmtTime(t.time, true)} · ${t.by || ""}` }));
-  else parts.push(h("span", { class: "mute", text: "–" }));
-  if (e.abort) parts.push(h("div", { class: "small mute", text: `nicht getestet: ${e.abort.reason}` }));
-  if (t && (t.comment || (t.systems || []).length)) parts.push(h("details", { class: "pkgs" }, h("summary", { text: "Details" }),
-    h("div", { class: "keybox" }, (t.systems || []).length ? t.systems.map(s => h("div", { text: `${s.ok === true ? "✓" : s.ok === false ? "✗" : "–"} ${s.name}: ${s.msg}` }))
-      : h("div", { text: t.comment }), t.log ? h("div", { class: "mute", text: `Log: ${t.log}` }) : null)));
-  return h("td", {}, parts);
-}
-function relCell(e) {
-  const r = e.release;
-  if (!r || !["freigegeben", "zurueckgezogen", "archiviert"].includes(e.status)) return h("td", {}, h("span", { class: "mute", text: "–" }));
-  return h("td", {}, h("div", { class: "small", text: `${fmtTime(r.time, true)} · ${r.by}` }),
-    h("div", { class: "small mute", text: (r.tested ? "nach Test" : "ohne Labortest") + (r.comment ? ` · ${r.comment}` : "") }));
-}
 function histDetails(e) {
   if (!(e.history || []).length) return null;
   return h("details", { class: "pkgs" }, h("summary", { text: "Verlauf" }),
@@ -874,8 +863,8 @@ async function releaseDialog(stream, e, pid) {
   const ok = await dialog({ title: `${relName(stream, e, pid)} freigeben`, ok: "Freigeben", danger: untested,
     body: h("div", { class: "stack" },
       h("p", { text: stream === "checkmk"
-        ? "Die Version kommt ins Freigabe-Repo und wird im nächsten Wartungsfenster auf allen Systemen im Kanal „Freigegeben“ eingespielt. Vorher werden Herstellersignatur und Prüfsumme (= getestete Datei) erneut geprüft."
-        : "Der Stand wird im Freigabe-Repo veröffentlicht; die Systeme bekommen ihn im nächsten Wartungsfenster." }),
+        ? "Die Version wandert von Repo 1 nach Repo 2 und wird im nächsten Wartungsfenster auf allen Systemen eingespielt. Vorher werden Herstellersignatur und Prüfsumme (= getestete Datei) erneut geprüft."
+        : "Der Stand wandert von Repo 1 nach Repo 2; die Systeme bekommen ihn im nächsten Wartungsfenster." }),
       e.gets && e.gets.length ? h("p", { class: "small", text: `Betrifft: ${e.gets.join(", ")}` }) : null,
       untested ? h("div", { class: "banner amber" }, h("div", {}, h("b", { text: "Kein bestandener Labortest. " }), e.status === "test_fehler" ? "Der letzte Test ist fehlgeschlagen." : "Bisher wurde nicht getestet.")) : null,
       untested ? h("label", { class: "check" }, box, h("span", {}, "Ich gebe bewusst ohne bestandenen Labortest frei")) : null,
@@ -891,8 +880,8 @@ async function revokeDialog(stream, e, pid) {
   const ok = await dialog({ title: `Freigabe zurückziehen: ${relName(stream, e, pid)}`, ok: "Zurückziehen", danger: true,
     body: h("div", { class: "stack" },
       h("p", { text: stream === "checkmk"
-        ? "Die Version verschwindet aus dem Freigabe-Repo. Systeme, die sie schon haben, behalten sie (kein Downgrade)."
-        : "Das Freigabe-Repo geht auf den vorherigen freigegebenen Stand zurück." }),
+        ? "Die Version verschwindet aus Repo 2. Systeme, die sie schon haben, behalten sie (kein Downgrade)."
+        : "Repo 2 geht für dieses Betriebssystem auf den vorherigen freigegebenen Stand zurück." }),
       field("Grund", note)),
     onOk: () => { if (!note.value.trim()) throw new Error("Bitte einen Grund angeben."); } });
   if (ok) startJob({ cmd: "revoke", ...relTarget(stream, e, pid), comment: note.value.trim() });
@@ -920,19 +909,6 @@ function labtestBtn(stream, e, pid) {
     } else startJob(body, `${relName(stream, e, pid)} jetzt auf den Labor-Systemen einspielen (ggf. mit Neustart)?`);
   } });
 }
-function relActions(stream, e, pid) {
-  const a = [];
-  if (["neu", "test_ok", "test_fehler", "zurueckgezogen"].includes(e.status) || (stream === "os" && e.status === "ersetzt"))
-    a.push(h("button", { class: `btn sm ${e.status === "test_ok" ? "primary" : ""}`, text: "Freigeben", onclick: () => releaseDialog(stream, e, pid) }));
-  if (stream === "checkmk" ? e.status === "freigegeben" : e.is_freigabe)
-    a.push(h("button", { class: "btn sm danger", text: "Zurückziehen", onclick: () => revokeDialog(stream, e, pid) }));
-  if (OPEN_R.has(e.status) && e.status !== "im_test" && (stream === "checkmk" ? e.in_test : true)) {
-    a.push(labtestBtn(stream, e, pid));
-    a.push(h("button", { class: "btn sm ghost", text: "Testergebnis", onclick: () => testResultDialog(stream, e, pid) }));
-  }
-  return h("td", {}, h("div", { class: "actions" }, a));
-}
-
 function uploadFile(file, onProgress) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
@@ -980,7 +956,7 @@ async function uploadPkgDialog() {
 }
 async function importDialog() {
   const file = h("input", { type: "file", accept: ".tar,.gz,.tgz" });
-  const target = h("select", {}, h("option", { value: "test", text: "Test-Repo (Repo 1)" }),
+  const target = h("select", {}, h("option", { value: "test", text: "Repo 1 · Test" }),
     h("option", { value: "freigabe", text: "Freigabe-Repo (Repo 2) – nur Exporte eines Freigabe-Repos" }));
   const trust = h("input", { class: "mono", placeholder: "leer = nur eigene Schlüssel", maxlength: 50 });
   const note = h("input", { maxlength: 300 });
@@ -1001,7 +977,7 @@ async function importDialog() {
   if (ok && token) startJob({ cmd: "repo-import", upload: token, repo: target.value, trust: trust.value.trim(), comment: note.value.trim() });
 }
 async function exportDialog(v) {
-  const repo = h("select", {}, h("option", { value: "freigabe", text: "Freigabe-Repo (Repo 2)" }), h("option", { value: "test", text: "Test-Repo (Repo 1)" }));
+  const repo = h("select", {}, h("option", { value: "freigabe", text: "Repo 2 · Freigabe" }), h("option", { value: "test", text: "Repo 1 · Test" }));
   const prof = h("select", {}, h("option", { value: "", text: "alle Betriebssysteme" }), v.profiles.map(p => h("option", { value: p.id, text: `${p.label} (${p.id})` })));
   const fmt = h("select", {}, h("option", { value: "tar.gz", text: "tar.gz (kleiner, dauert länger)" }), h("option", { value: "tar", text: "tar (schnell)" }));
   const only = h("input", { type: "checkbox" });
@@ -1054,7 +1030,7 @@ function rulesPanel(v) {
   };
   const ck = (el, label, hint) => h("label", { class: "check" }, el, h("span", {}, label, hint ? h("small", { text: hint }) : null));
   return h("div", { class: "panel", id: "regeln" },
-    h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "Regeln, Labortest, Meldungen, Aufbewahrung" }),
+    h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "Im Detail: Regeln, Labortest, Meldungen, Aufbewahrung" }),
       h("p", { text: "manuell = nur per Klick · nach_test = automatisch nach bestandenem Labortest · ungetestet = automatisch ohne Test – jeweils nach der Wartezeit." }))),
     h("div", { class: "panel-body stack" },
       h("div", { class: "group-title", text: "Checkmk" }),
@@ -1073,108 +1049,155 @@ function rulesPanel(v) {
         ck(lt.web_check, "Weboberfläche der Site prüfen")),
       h("div", { class: "group-title", text: "Teams-Meldungen (sofort, unabhängig von „nur bei Problemen“)" }),
       h("div", { class: "stack" },
-        ck(nt.new_versions, "Neue Versionen und Stände im Test-Repo"), ck(nt.test_results, "Ergebnis jedes Labortests"),
+        ck(nt.new_versions, "Neue Versionen und Stände in Repo 1"), ck(nt.test_results, "Ergebnis jedes Labortests"),
         ck(nt.os_major, "Neue OS-Major-Version für ein System (kein Upgrade, nur Hinweis)")),
       h("div", { class: "form-grid" }, field("Erinnern, wenn eine Freigabe so viele Tage wartet", nt.remind_days, "0 = nie"),
         h("div", { class: "wide" }, field("Neueste OS-Major-Versionen", latest, "Grundlage für den Hinweis, z. B. ubuntu=26.04, debian=13"))),
       h("div", { class: "group-title", text: "Aufbewahrung" }),
       h("div", { class: "tablewrap" }, h("table", { class: "t" },
         h("thead", {}, h("tr", {}, ["", "Checkmk-Versionen je Edition", "OS-Stände je Betriebssystem", "Höchstalter (Tage, 0 = keins)"].map(t => h("th", { text: t })))),
-        h("tbody", {}, [["test", "Test-Repo (Repo 1)"], ["freigabe", "Freigabe-Repo (Repo 2)"]].map(([k, l]) =>
+        h("tbody", {}, [["test", "Repo 1 · Test"], ["freigabe", "Repo 2 · Freigabe"]].map(([k, l]) =>
           h("tr", {}, h("td", { text: l }), h("td", {}, ret[k].c), h("td", {}, ret[k].o), h("td", {}, ret[k].a)))))),
-      h("p", { class: "small mute", text: "Was auf einem System installiert ist oder gerade getestet wird, bleibt immer; mit Labor-System auch der Produktivstand im Test-Repo." }),
+      h("p", { class: "small mute", text: "Was auf einem System installiert ist oder gerade getestet wird, bleibt immer. Repo 1 enthält nur Ungetestetes – Freigegebenes wird dort automatisch entfernt." }),
       h("div", { class: "form-foot" }, msg, h("button", { class: "btn primary", text: "Speichern", onclick: save }))));
 }
 
-async function pageReleases() {
-  crumbs("Freigaben");
-  const [v, ov] = await Promise.all([api("GET", "/api/releases"), refreshOverview()]);
-  const content = $("#content");
-  const head = h("div", { class: "page-head" },
-    h("div", {}, h("h1", { text: "Freigaben" }),
-      h("p", { text: "Neue Checkmk-Versionen und OS-Stände kommen zuerst ins Test-Repo (Repo 1). Zu den Systemen im Kanal „Freigegeben“ kommt nur, was im Freigabe-Repo (Repo 2) liegt – manuell freigegeben oder automatisch nach den Regeln." })),
-    h("div", { class: "actions" },
-      h("button", { class: "btn", onclick: () => startJob({ cmd: "labtest", stream: "offen" }, "Alle offenen Stände jetzt auf den Labor-Systemen testen?") }, "Labortest starten"),
-      h("button", { class: "btn", onclick: () => startJob({ cmd: "auto-release", stream: "checkmk" }) }, "Automatische Freigabe prüfen"),
-      h("button", { class: "btn", onclick: uploadPkgDialog }, "Paket hochladen"),
-      h("button", { class: "btn primary", onclick: () => exportDialog(v) }, "Exportieren")));
-  const banners = [];
-  if (v.busy) banners.push(h("div", { class: "banner amber", text: "Gerade läuft ein Vorgang – die Repo-Stände zeigen den zuletzt gemerkten Stand." }));
-  const fails = v.checkmk.filter(e => e.status === "test_fehler").map(e => `Checkmk ${e.version}`)
-    .concat(v.os.flatMap(o => o.entries.filter(e => e.status === "test_fehler" && e.is_test).map(e => `${o.id} ${e.label}`)));
-  if (fails.length) banners.push(h("div", { class: "banner bad" }, `Labortest fehlgeschlagen: ${fails.join(", ")} – wird nicht automatisch freigegeben.`));
-  const om = Object.entries(v.os_majors || {});
-  if (om.length) banners.push(h("div", { class: "banner" }, h("div", {}, h("b", { text: "Neue OS-Major-Version verfügbar (kein automatisches Upgrade): " }),
-    om.map(([n, f]) => `${n}: ${f.label} → ${f.latest}`).join(" · "))));
-
-  const ed = v.checkmk.filter(e => e.edition === v.edition);
-  const other = v.checkmk.filter(e => e.edition !== v.edition);
-  const cmRows = list => list.map(e => h("tr", {},
-    h("td", { class: "v" }, h("b", { class: "mono", text: e.version }), e.major ? h("div", {}, h("span", { class: "tag amber", text: "Major" })) : null,
-      e.edition !== v.edition ? h("div", { class: "small mute", text: e.edition }) : null),
-    h("td", {}, stTag(e), h("div", { class: "small mute", text: `seit ${fmtTime(e.found, true)}` }), histDetails(e)),
-    testCell(e), relCell(e),
-    h("td", {}, h("div", { class: "actions" }, e.in_test ? h("span", { class: "tag info", text: "Test" }) : null,
-      e.in_freigabe ? h("span", { class: "tag ok", text: "Freigabe" }) : null)),
-    h("td", { class: "small" }, e.gets.length ? e.gets.join(", ") : h("span", { class: "mute", text: "–" }),
-      e.missing.length ? h("div", { class: "small mute", text: `nicht verfügbar für ${e.missing.join(", ")}` }) : null,
-      OPEN_R.has(e.status) ? h("div", { class: "small mute", text: e.next }) : null),
-    relActions("checkmk", e, null)));
-  const cmPanel = h("div", { class: "panel" },
-    h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: `Checkmk (${v.edition})` }),
-      h("p", { text: `Regel: ${v.rules.release.checkmk.mode}, Wartezeit ${v.rules.release.checkmk.wait_days} Tag(e)${v.rules.release.major_manual ? ", Major nur manuell" : ""}${v.rules.lab_checkmk ? "" : " – kein Labor-System mit Site"}` }))),
-    ed.length || other.length ? h("div", { class: "tablewrap" }, h("table", { class: "t" },
-      h("thead", {}, h("tr", {}, ["Version", "Status", "Labortest", "Freigabe", "Im Repo", "Betrifft / nächster Schritt", ""].map(t => h("th", { text: t })))),
-      h("tbody", {}, cmRows(ed), cmRows(other)))) : h("div", { class: "empty", text: "Noch keine Checkmk-Version im Test-Repo." }));
-
-  const osPanels = v.os.map(o => h("div", { class: "panel" },
-    h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: o.label }),
-      h("p", {}, h("span", { class: "mono", text: o.id }), `  ·  Regel: ${o.mode}, Wartezeit ${o.policy.wait_days} Tag(e)  ·  ${o.lab ? "mit Labor-System" : "kein Labor-System"}  ·  ${o.users.length} System(e)`)),
-      h("div", { class: "small" }, h("div", {}, "Test-Repo: ", h("b", { text: o.current_label.test, title: o.current.test || "" })),
-        h("div", {}, "Freigabe-Repo: ", h("b", { text: o.current_label.freigabe, title: o.current.freigabe || "" })))),
-    o.entries.length ? h("div", { class: "tablewrap" }, h("table", { class: "t" },
-      h("thead", {}, h("tr", {}, ["Stand", "Status", "Änderungen", "Labortest", "Freigabe", ""].map(t => h("th", { text: t })))),
-      h("tbody", {}, o.entries.map(e => h("tr", {},
-        h("td", {}, h("b", { text: e.label }), h("div", {}, e.is_test ? h("span", { class: "tag info", text: "aktuell Test" }) : null, " ",
-          e.is_freigabe ? h("span", { class: "tag ok", text: "aktuell Freigabe" }) : null)),
-        h("td", {}, stTag(e), histDetails(e)),
-        h("td", { class: "small" }, e.summary || h("span", { class: "mute", text: "–" }), e.kernel ? h("div", {}, h("span", { class: "tag amber", text: "neuer Kernel" })) : null,
-          e.packages.length ? h("details", { class: "pkgs" }, h("summary", { text: "Pakete" }), h("div", { class: "keybox" }, e.packages.map(p => h("div", { text: p })))) : null,
-          OPEN_R.has(e.status) && e.next ? h("div", { class: "small mute", text: e.next }) : null),
-        testCell(e), relCell(e), relActions("os", e, o.id)))))) : h("div", { class: "empty", text: "Noch kein Stand erfasst." })));
-
+const RTABS = [["repos", "Repo 1 & Repo 2"], ["labor", "Labor"], ["archiv", "Export & Import"], ["regeln", "Regeln"]];
+function findEntry(v, it) {
+  if (it.kind === "checkmk") return v.checkmk.find(x => x.version === it.version && x.edition === it.edition);
+  const o = v.os.find(x => x.id === it.profile);
+  return o ? o.entries.find(x => x.snapshot === it.snapshot) : null;
+}
+function testDetails(e) {
+  const t = e && e.test;
+  if (!t) return null;
+  return h("details", { class: "pkgs" }, h("summary", { text: `Labortest ${t.ok ? "bestanden" : "fehlgeschlagen"} – Details` }),
+    h("div", { class: "keybox" }, (t.systems || []).length ? t.systems.map(s => h("div", { text: `${s.ok === true ? "✓" : s.ok === false ? "✗" : "–"} ${s.name}: ${s.msg}` }))
+      : h("div", { text: t.comment || "–" }), t.log ? h("div", { class: "mute", text: `Log: ${t.log}` }) : null));
+}
+function repoItem(v, it, where) {
+  const isC = it.kind === "checkmk";
+  const e = findEntry(v, it);
+  const stream = isC ? "checkmk" : "os", pid = isC ? null : it.profile;
+  const acts = [];
+  if (e && where === 1) {
+    acts.push(h("button", { class: `btn sm ${e.status === "test_ok" ? "primary" : ""}`, text: "Freigeben", onclick: () => releaseDialog(stream, e, pid) }));
+    if (e.status !== "im_test") {
+      acts.push(labtestBtn(stream, e, pid));
+      acts.push(h("button", { class: "btn sm ghost", text: "Testergebnis", onclick: () => testResultDialog(stream, e, pid) }));
+    }
+  }
+  if (e && where === 2) acts.push(h("button", { class: "btn sm danger", text: "Zurückziehen", onclick: () => revokeDialog(stream, e, pid) }));
+  return h("li", {},
+    h("span", { class: `sym ${where === 1 ? (it.status === "test_fehler" ? "bad" : it.status === "test_ok" ? "ok" : "amber") : "ok"}`,
+      text: where === 1 ? (it.status === "test_fehler" ? "■" : it.status === "test_ok" ? "✓" : "▲") : "✓" }),
+    h("div", { class: "grow" },
+      h("div", {}, h("b", { text: it.name }), " ", it.major ? h("span", { class: "tag amber", text: "Major" }) : null, " ",
+        it.both ? h("span", { class: "tag bad", text: "liegt in beiden Repos – wird beim nächsten Lauf bereinigt" }) : null),
+      h("div", { class: "small", text: it.text }),
+      it.note ? h("div", { class: "small mute", text: it.note }) : null,
+      e ? h("div", { class: "actions" }, testDetails(e), histDetails(e),
+        !isC && e.packages && e.packages.length ? h("details", { class: "pkgs" }, h("summary", { text: "Pakete" }),
+          h("div", { class: "keybox" }, e.packages.map(x => h("div", { text: x })))) : null) : null),
+    h("div", { class: "actions" }, acts));
+}
+function repoPanels(v, ov) {
+  const L = v.listing || { repo1: [], repo2: [] };
+  const info = h("div", { class: "banner" }, h("div", {},
+    h("b", { text: "So funktioniert es: " }),
+    "Der tägliche Repo-Sync legt Neues in Repo 1 (Test). Labor-Systeme testen es automatisch. Was freigegeben wird – von Hand oder nach den Regeln – wandert nach Repo 2 (Freigabe) und verschwindet aus Repo 1. Die Kunden bekommen im Wartungsfenster nur, was in Repo 2 liegt."));
+  const r1 = h("div", { class: "panel" },
+    h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "Repo 1 · Test" }),
+      h("p", { text: "Neu, noch nicht freigegeben – bekommen nur Labor-Systeme und Systeme im Kanal „auch Ungetestetes“." })),
+      h("span", { class: "tag info", text: `${L.repo1.length} Eintr${L.repo1.length === 1 ? "ag" : "äge"}` })),
+    L.repo1.length ? h("ul", { class: "list" }, L.repo1.map(it => repoItem(v, it, 1)))
+      : h("div", { class: "empty", text: "Leer – nichts Neues. Der tägliche Repo-Sync legt neue Checkmk-Versionen und OS-Stände hier ab." }));
+  const r2 = h("div", { class: "panel" },
+    h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "Repo 2 · Freigabe" }),
+      h("p", { text: `Bekommen die Kunden im Wartungsfenster${ov && ov.next_run ? ` – nächstes: ${ov.next_run}` : ""}.` })),
+      h("span", { class: "tag ok", text: `${L.repo2.length} Eintr${L.repo2.length === 1 ? "ag" : "äge"}` })),
+    L.repo2.length ? h("ul", { class: "list" }, L.repo2.map(it => repoItem(v, it, 2)))
+      : h("div", { class: "empty", text: "Noch nichts freigegeben." }));
+  const rules = h("div", { class: "small mute" }, `Regeln: ${v.rules_text} · `, h("a", { href: "#/releases/regeln", text: "ändern" }));
+  return [info, L.error ? h("div", { class: "banner bad", text: L.error }) : null, rules, h("div", { class: "stack" }, r1, r2)];
+}
+function labPanelFor(v) {
   const labs = v.labs;
-  const labPanel = h("div", { class: "panel" },
+  return h("div", { class: "panel" },
     h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "Labor-Systeme" }),
-      h("p", { text: "Bekommen alles aus dem Test-Repo und werden nur beim Labortest aktualisiert – nie im Wartungsfenster." })),
-      h("button", { class: "btn sm", text: "Labor-System anlegen", onclick: () => editSystem(null, false, true) })),
+      h("p", { text: "Test-VMs wie beim Kunden. Bekommen Repo 2 und Repo 1 und werden nur beim Labortest aktualisiert – nie im Wartungsfenster." })),
+      h("div", { class: "actions" },
+        h("button", { class: "btn sm", text: "Labor-System anlegen", onclick: () => editSystem(null, false, true) }),
+        h("button", { class: "btn sm primary", text: "Labortest starten", onclick: () => startJob({ cmd: "labtest", stream: "offen" }, "Alles Neue aus Repo 1 jetzt auf den Labor-Systemen testen?") }))),
     labs.length ? h("div", { class: "tablewrap" }, h("table", { class: "t" },
       h("thead", {}, h("tr", {}, ["Name", "Adresse", "Site", "Betriebssystem", "Checkmk", ""].map(t => h("th", { text: t })))),
       h("tbody", {}, labs.map(l => h("tr", { class: "click", onclick: () => { location.hash = `#/systems/${encodeURIComponent(l.name)}`; } },
         h("td", {}, h("b", { text: l.name }), l.enabled ? null : h("div", { class: "small mute", text: "deaktiviert" })),
         h("td", { class: "mono", text: l.host }), h("td", { class: "mono", text: l.site || "–" }),
         h("td", { text: l.label || "noch nicht erfasst" }), h("td", { class: "mono", text: l.checkmk || "–" }),
-        h("td", { class: "small mute", text: "Details →" })))))) : h("div", { class: "empty", text: "Noch kein Labor-System – ohne Labor gilt bei „nach_test“ die Einstellung „ohne Labor-System“." }),
+        h("td", { class: "small mute", text: "Details →" })))))) : h("div", { class: "empty" },
+        "Noch kein Labor-System. Am einfachsten: eine Kunden-VM klonen, Hostname und IP ändern, hier anlegen und vorbereiten. Ohne Labor-System gilt bei „nach Labortest“ die Einstellung „ohne Labor-System“."),
     v.tests.length ? h("div", { class: "panel-body" }, h("div", { class: "cell-k", text: "Letzte Labortests" }),
       h("ul", { class: "list" }, v.tests.map(t => h("li", {}, h("span", { class: `tag ${t.ok ? "ok" : "bad"}`, text: t.ok ? "OK" : "Fehler" }),
         h("div", { class: "grow" }, h("div", { text: t.what }), h("div", { class: "small mute", text: `${fmtTime(t.time, true)} · ${t.by}` })))))) : null);
-
-  const exPanel = h("div", { class: "panel" },
+}
+function exportPanelFor(v) {
+  return h("div", { class: "panel" },
     h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "Export und Import" }),
-      h("p", { text: "Archive mit signiertem Manifest – z. B. um das Freigabe-Repo zu sichern oder auf einen anderen Update-Server zu übertragen." })),
+      h("p", { text: "Archive (tar/tar.gz) mit signiertem Manifest – z. B. um Repo 2 zu sichern oder auf einen anderen Update-Server zu übertragen. Beim Import wird jede Signatur erneut geprüft." })),
       h("div", { class: "actions" }, h("button", { class: "btn sm", text: "Importieren", onclick: importDialog }),
         h("button", { class: "btn sm primary", text: "Exportieren", onclick: () => exportDialog(v) }))),
     v.exports.length ? h("ul", { class: "list" }, v.exports.map(x => h("li", {},
       h("div", { class: "grow" }, h("div", { class: "mono small", text: x.name }),
-        h("div", { class: "small mute", text: `${x.repo === "freigabe" ? "Freigabe-Repo" : "Test-Repo"} · ${bytes(x.size)} · ${fmtTime(new Date(x.mtime * 1000).toISOString(), true)}` })),
+        h("div", { class: "small mute", text: `${x.repo === "freigabe" ? "Repo 2 (Freigabe)" : "Repo 1 (Test)"} · ${bytes(x.size)} · ${fmtTime(new Date(x.mtime * 1000).toISOString(), true)}` })),
       h("a", { class: "btn sm", href: `/api/exports/${encodeURIComponent(x.name)}`, download: x.name, text: "Herunterladen" }),
       h("button", { class: "btn icon sm ghost", "aria-label": `${x.name} löschen`, onclick: async () => {
         if (!await confirmAsk("Export löschen?", x.name, "Löschen", true)) return;
         try { await api("DELETE", `/api/exports/${encodeURIComponent(x.name)}`); toast("Gelöscht.", "ok"); route(); } catch (err) { toast(err.message, "bad"); }
       } }, icon("i-trash"))))) : h("div", { class: "empty", text: "Noch kein Export." }));
-
-  content.replaceChildren(head, ...banners, h("div", { class: "stack" }, cmPanel, ...osPanels,
-    h("div", { class: "cols-2" }, labPanel, exPanel), rulesPanel(v)));
+}
+function presetPanel(v) {
+  let pick = v.preset || "";
+  const opts = v.presets.map(p => h("label", { class: "check" },
+    h("input", { type: "radio", name: "preset", value: p.key, checked: p.key === v.preset, onchange: () => { pick = p.key; } }),
+    h("span", {}, h("b", { text: p.title }), h("small", { text: p.desc }))));
+  opts.push(h("label", { class: "check" }, h("input", { type: "radio", name: "preset", value: "", checked: !v.preset, onchange: () => { pick = ""; } }),
+    h("span", {}, h("b", { text: "Eigene Einstellung" }), h("small", { text: "jede Regel einzeln – unten im Detail" }))));
+  const msg = h("span", { class: "msg" });
+  return h("div", { class: "panel" },
+    h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "Wie sollen neue Versionen zu den Kunden kommen?" }),
+      h("p", { text: `Jetzt: ${v.rules_text}` }))),
+    h("div", { class: "panel-body stack" }, opts,
+      h("p", { class: "small mute", text: "Wartezeit: Hersteller ziehen fehlerhafte Updates oft innerhalb von 1–2 Tagen zurück; außerdem kannst du in dieser Zeit noch eingreifen. Neue Checkmk-Major-Versionen werden immer nur von Hand freigegeben." }),
+      h("div", { class: "form-foot" }, msg, h("button", { class: "btn primary", text: "Übernehmen", onclick: async () => {
+        if (!pick) { msg.className = "msg"; msg.textContent = "Eigene Einstellung: unten anpassen und dort speichern."; return; }
+        try { await api("PUT", "/api/releases/settings", { preset: pick }); toast("Gespeichert.", "ok"); route(); }
+        catch (e) { msg.className = "msg err"; msg.textContent = e.message; }
+      } }))));
+}
+async function pageReleases(tab) {
+  tab = RTABS.some(t => t[0] === tab) ? tab : "repos";
+  crumbs("Freigaben", RTABS.find(t => t[0] === tab)[1]);
+  const [v, ov] = await Promise.all([api("GET", "/api/releases"), refreshOverview()]);
+  const content = $("#content");
+  const head = h("div", { class: "page-head" },
+    h("div", {}, h("h1", { text: "Freigaben" }),
+      h("p", { text: "Neues kommt zuerst in Repo 1 (Test). Zu den Kunden kommt nur, was in Repo 2 (Freigabe) liegt." })),
+    h("div", { class: "actions" },
+      h("button", { class: "btn", onclick: () => startJob({ cmd: "labtest", stream: "offen" }, "Alles Neue aus Repo 1 jetzt auf den Labor-Systemen testen?") }, "Labortest starten"),
+      h("button", { class: "btn", onclick: () => startJob({ cmd: "auto-release", stream: "checkmk" }) }, "Automatische Freigabe prüfen"),
+      h("button", { class: "btn", onclick: uploadPkgDialog }, "Paket hochladen")));
+  const tabs = h("div", { class: "tabs", role: "tablist" }, RTABS.map(([k, l]) => h("button", { role: "tab", "aria-selected": String(k === tab), text: l, onclick: () => { location.hash = `#/releases/${k}`; } })));
+  const banners = [];
+  if (v.busy) banners.push(h("div", { class: "banner amber", text: "Gerade läuft ein Vorgang – angezeigt wird der zuletzt gemerkte Stand." }));
+  const om = Object.entries(v.os_majors || {});
+  if (om.length && tab === "repos") banners.push(h("div", { class: "banner" }, h("div", {}, h("b", { text: "Neue OS-Major-Version verfügbar (kein automatisches Upgrade): " }),
+    om.map(([n, f]) => `${n}: ${f.label} → ${f.latest}`).join(" · "))));
+  const body = tab === "labor" ? [labPanelFor(v)]
+    : tab === "archiv" ? [exportPanelFor(v)]
+    : tab === "regeln" ? [presetPanel(v), rulesPanel(v)]
+    : repoPanels(v, ov);
+  content.replaceChildren(head, tabs, ...banners, ...body.filter(Boolean));
 }
 
 /* ================================================================ Seite: Laeufe und Logs */
@@ -1462,12 +1485,13 @@ async function pageSchedule() {
 }
 
 /* ================================================================ Seite: Einstellungen */
-const TABS = [["checkmk", "Checkmk"], ["ssh", "SSH & Tunnel"], ["repo", "Repository"], ["notify", "Benachrichtigungen"], ["web", "Weboberfläche & Konto"]];
+const TABS = [["spiegel", "Repository & Spiegel"], ["checkmk", "Checkmk"], ["repo", "Repo-Optionen"], ["ssh", "SSH & Tunnel"], ["notify", "Benachrichtigungen"], ["web", "Weboberfläche & Konto"]];
 async function pageSettings(tab) {
-  tab = TABS.some(t => t[0] === tab) ? tab : "checkmk";
+  tab = TABS.some(t => t[0] === tab) ? tab : "spiegel";
   crumbs("Einstellungen", TABS.find(t => t[0] === tab)[1]);
-  const st = await api("GET", "/api/settings");
   const tabs = h("div", { class: "tabs", role: "tablist" }, TABS.map(([k, l]) => h("button", { role: "tab", "aria-selected": String(k === tab), text: l, onclick: () => { location.hash = `#/settings/${k}`; } })));
+  if (tab === "spiegel") return pageRepo([h("div", { class: "page-head" }, h("div", {}, h("h1", { text: "Einstellungen" }))), tabs]);
+  const st = await api("GET", "/api/settings");
   const body = { checkmk: setCheckmk, ssh: setSsh, repo: setRepo, notify: setNotify, web: setWeb }[tab](st);
   $("#content").replaceChildren(h("div", { class: "page-head" }, h("div", {}, h("h1", { text: "Einstellungen" }))), tabs, body);
 }

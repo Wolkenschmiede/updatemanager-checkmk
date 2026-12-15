@@ -143,7 +143,7 @@ def _todo_entry(add, name, e, mode, has_lab):
 
 
 # ================================================================ Repo 1 und Repo 2
-def repo_listing(cfg, repo):
+def repo_listing(cfg, repo, current=None):
     """Inhalt beider Repos zum Anzeigen:
     {'repo1': [eintrag], 'repo2': [eintrag]} mit eintrag = {kind, name, version|snapshot, status, text, when,
     note, both}. 'both' markiert, was (unerwartet) in beiden Repos liegt."""
@@ -177,19 +177,19 @@ def repo_listing(cfg, repo):
                            if e.get("status") in OPEN else ""))
         if in2:
             rel = e.get("release") or {}
-            r2.append(dict(base, text=f"freigegeben {_when(rel.get('time'))}"
-                           + (f" von {rel.get('by')}" if rel.get("by") else "")
-                           + (f" ({MODE_TEXT.get(rel.get('mode'), rel.get('mode'))})" if rel.get("mode") else ""),
+            r2.append(dict(base, text=_released_text(rel),
                            note=("installiert: " + ", ".join(users)) if users else "auf keinem System installiert"))
     for pid, p in cfg["os_profiles"].items():
         lst = d["os"].get(pid, {})
-        cur1, cur2 = repo.current_snapshot(p, TEST), repo.current_snapshot(p, PROD)
+        if current is None:
+            current = snapshots_now(cfg, repo)
+        cur1, cur2 = (current.get(pid) or {}).get("test"), (current.get(pid) or {}).get("freigabe")
         label = p.get("label", pid)
         if cur1:
             e = lst.get(cur1) or {"status": "neu", "snapshot": cur1}
             r1.append({"kind": "os", "name": label, "profile": pid, "snapshot": cur1, "status": e.get("status"),
                        "both": cur1 == cur2, "text": f"Stand {fmt_snapshot(cur1)} · {_status_sentence(e)}",
-                       "note": "; ".join(x for x in (summary_text(e),
+                       "note": ". ".join(x for x in (summary_text(e),
                                                      next_step(cfg, pid, e, lab_for(cfg, pid))
                                                      if e.get("status") in OPEN else "") if x)})
         if cur2:
@@ -197,10 +197,36 @@ def repo_listing(cfg, repo):
             rel = e.get("release") or {}
             users = sorted(n for n, i in inv.items() if i.get("profile") == pid)
             r2.append({"kind": "os", "name": label, "profile": pid, "snapshot": cur2, "status": e.get("status"),
-                       "both": cur1 == cur2, "text": f"Stand {fmt_snapshot(cur2)} · freigegeben {_when(rel.get('time'))}"
-                       + (f" ({MODE_TEXT.get(rel.get('mode'), rel.get('mode'))})" if rel.get("mode") else ""),
+                       "both": cur1 == cur2, "text": f"Stand {fmt_snapshot(cur2)} · " + _released_text(rel),
                        "note": f"für {len(users)} System(e)"})
     return {"repo1": r1, "repo2": r2}
+
+
+def snapshots_now(cfg, repo, busy=False):
+    """{profil: {'test': stand, 'freigabe': stand}} – live aus aptly bzw. dem rpm-Verzeichnis.
+    Ist aptly gerade belegt (Repo-Sync läuft) oder läuft ein Auftrag, gilt der zuletzt gemerkte Stand."""
+    from .keys import PROD, TEST
+    cached = load_state().get("repo_snapshots") or {}
+    res = {}
+    for pid, p in cfg["os_profiles"].items():
+        c = cached.get(pid) or {}
+        cur = {"test": c.get("test_current"), "freigabe": c.get("current")}
+        if not busy:
+            try:
+                live = {"test": repo.current_snapshot(p, TEST), "freigabe": repo.current_snapshot(p, PROD)}
+                cur = {k: live[k] or cur[k] for k in cur}
+            except Exception:
+                pass
+        res[pid] = cur
+    return res
+
+
+def _released_text(rel):
+    """„freigegeben 27.11. von aaron · von Hand“ – ohne doppelte Angaben."""
+    by, mode = rel.get("by"), rel.get("mode")
+    return (f"freigegeben {_when(rel.get('time'))}"
+            + (f" von {by}" if by and by != "automatisch" else "")
+            + (f" · {MODE_TEXT.get(mode, mode)}" if mode else ""))
 
 
 def _status_sentence(e):

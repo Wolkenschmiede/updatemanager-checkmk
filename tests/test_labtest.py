@@ -333,7 +333,7 @@ class CheckmkLabTest(unittest.TestCase):
         title, level, lines = sent[0][0], sent[0][1], sent[0][2]
         self.assertEqual(title, "Labortest bestanden: Checkmk 2.5.0p2")
         self.assertEqual(level, "ok")
-        self.assertTrue(any("Automatische Freigabe ab" in x for x in lines))
+        self.assertTrue(any("automatisch freigegeben" in x for x in lines))
 
     def test_candidates_newest_per_branch_major_switch_and_os(self):
         add_cmk("2.5.0p3")
@@ -385,7 +385,7 @@ class CheckmkLabTest(unittest.TestCase):
         e = dict(entry("2.5.0p2"))
         self.assertEqual(effective_mode(cfg, "checkmk", e, has_lab=False), "ungetestet")
         self.assertEqual(effective_mode(cfg, "checkmk", dict(e, major=True)), "manuell")
-        self.assertIn("release checkmk 2.5.0p2", next_step(cfg, "checkmk", dict(e, major=True)))
+        self.assertIn("Wartet auf deine Freigabe", next_step(cfg, "checkmk", dict(e, major=True)))
         self.assertIn("nicht automatisch", next_step(cfg, "checkmk", dict(e, status="test_fehler")))
 
 

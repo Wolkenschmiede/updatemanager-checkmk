@@ -21,11 +21,11 @@ Erste Einrichtung (alles in einem Durchgang):
 Später erweitern:
   Neuer Kunde     Menü 2 -> n   (anlegen, vorbereiten, testen – in einem Durchgang)
   Labor-System    Menü 2 -> l   (Test-VM für den Labortest)
-  Master ändern  Menü 2 -> Master -> 1   (danach -> 4 vorbereiten, falls neue VM)
+  Master ändern   Menü 2 -> Master -> 1   (danach -> 4 vorbereiten, falls neue VM)
   Was fehlt noch? updatemanager-checkmk checklist   bzw. Menü e
 
 Befehle:
-  status                 Status-Uebersicht
+  status                 Status-Übersicht
   check                  Vorprüfung aller Systeme (SSH, sudo, Zeit, Tunnel, Platz)
   repo-sync              Checkmk-Versionen prüfen/laden + Ubuntu-Repo synchronisieren
   inventory              Systeme erfassen: OS, Version, offene Updates, Checkmk, Paketlisten
@@ -44,13 +44,13 @@ Befehle:
   checkmk-list           Checkmk-Pakete im Repo mit Nutzung anzeigen
   checkmk-delete VERSION Checkmk-Paket aus dem Repo löschen (--profile ID, --edition NAME)
   checkmk-cleanup        Checkmk-Pakete löschen, die keine Site mehr braucht
-  repo-cleanup           alte Repo-Staende (OS-Spiegel) aufräumen
+  repo-cleanup           alte Repo-Stände (OS-Spiegel) aufräumen
   repo-rollback ID STAND älteren Repo-Stand eines Betriebssystems veröffentlichen
   lab-systems            Labor-Systeme mit Betriebssystem und Checkmk-Version anzeigen (anlegen: Menü 2 -> l)
   labtest                alle offenen Stände im Labor testen (wie nach dem Repo-Sync)
   labtest checkmk VERSION        bestimmte Checkmk-Version im Labor testen (--ohne-reset: Labor-Site nicht
                                  vorher auf den Produktivstand zurücksetzen)
-  labtest os PROFIL [STAND]      OS-Stand im Labor testen (Standard: aktueller Stand im Test-Repo)
+  labtest os PROFIL [STAND]      OS-Stand im Labor testen (Standard: aktueller Stand in Repo 1)
   os-majors              Systeme, für die es eine neue OS-Major-Version gibt (kein automatisches Upgrade)
   lab on|off|status      Labormodus (nur Testumgebung): Systeme auf alten Stand zurücksetzen
   lab-versions           ältere Checkmk-Versionen des aktuellen Zweigs anzeigen
@@ -63,13 +63,13 @@ Befehle:
   notify-test            Testnachricht an den Teams-Kanal senden
   checkmk-localcheck     Status als Checkmk-Local-Check ausgeben (für den Agenten)
 
-Test-Repo (Repo 1) und Freigabe-Repo (Repo 2):
+Repo 1 (Test) und Repo 2 (Freigabe):
   todo                   Was wartet auf dich? (Freigaben, Fehler, offene Einrichtung) + nächstes Wartungsfenster
   releases               Inhalt von Repo 1 (Test) und Repo 2 (Freigabe); --alle: auch ältere Stände, Verlauf
   release checkmk VERSION        Checkmk-Version freigeben (--ohne-test, --kommentar TEXT, --edition NAME)
-  release os PROFIL [STAND]      OS-Stand freigeben (Standard: aktueller Stand im Test-Repo)
-  revoke checkmk VERSION         Freigabe zurückziehen (Version verschwindet aus dem Freigabe-Repo)
-  revoke os PROFIL               Freigabe-Repo auf den vorherigen freigegebenen Stand zurücksetzen
+  release os PROFIL [STAND]      OS-Stand freigeben (Standard: aktueller Stand in Repo 1)
+  revoke checkmk VERSION         Freigabe zurückziehen (Version verschwindet aus Repo 2)
+  revoke os PROFIL               Repo 2 auf den vorherigen freigegebenen Stand zurücksetzen
   test-result checkmk VERSION ok|fehler      Testergebnis von Hand eintragen (--kommentar TEXT)
   test-result os PROFIL STAND ok|fehler
   auto-release           automatische Freigaben jetzt prüfen (läuft sonst mit Repo-Sync und Wartungslauf)

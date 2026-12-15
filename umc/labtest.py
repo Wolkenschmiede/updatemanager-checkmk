@@ -26,7 +26,7 @@ import re
 from .common import load_state, now, stamp, vbase, vparse
 from .config import release_policy
 from .keys import TEST
-from .release import (MODES, STATUS, Releases, _branch, age_days, baseline, cmk_key, data, production_versions,
+from .release import (STATUS, Releases, _branch, age_days, baseline, cmk_key, data, production_versions,
                       register_os)
 
 WEB_OK = ("200", "301", "302", "303", "401")
@@ -46,28 +46,27 @@ def effective_mode(cfg, stream, entry, has_lab=True):
 
 
 def next_step(cfg, stream, entry, has_lab=True):
-    """Was als Nächstes passiert (für Meldungen und Übersicht)."""
+    """Was als Nächstes passiert – ein Satz für Menü, Weboberfläche und Teams."""
     st = entry.get("status")
     if st == "freigegeben":
         return "Freigegeben."
     if st == "test_fehler":
-        return ("Wird nicht automatisch freigegeben. Ursache im Log prüfen, dann erneut testen (Menü f -> 2) "
-                "oder bewusst ohne Test freigeben (Menü f -> 1).")
+        return "Wird nicht automatisch freigegeben. Ursache im Log prüfen, dann erneut testen oder bewusst ohne Test freigeben."
     pol = release_policy(cfg, stream)
     mode = effective_mode(cfg, stream, entry, has_lab)
-    what = f"checkmk {entry['version']}" if stream == "checkmk" else f"os {stream} {entry.get('snapshot', '')}"
+    wait = int(pol.get("wait_days", 0) or 0)
     if mode == "manuell":
-        return f"Freigabe von Hand: Menü f -> 1, Weboberfläche oder 'updatemanager-checkmk release {what}'."
+        return "Wartet auf deine Freigabe (von Hand)."
     if mode == "nach_test" and st != "test_ok":
-        return f"Automatische Freigabe nach bestandenem Labortest (+ {pol.get('wait_days', 0)} Tag(e) Wartezeit)."
+        return "Wird nach bestandenem Labortest automatisch freigegeben" + (f" (+ {wait} Tag(e) Wartezeit)." if wait else ".")
     ref = (entry.get("test") or {}).get("time") if mode == "nach_test" else entry.get("found")
     try:
-        due = _dt.datetime.fromisoformat(ref) + _dt.timedelta(days=float(pol.get("wait_days", 0)))
+        due = _dt.datetime.fromisoformat(ref) + _dt.timedelta(days=float(wait))
     except (TypeError, ValueError):
         due = now()
     if due <= now():
-        return "Automatische Freigabe beim nächsten Repo-Sync bzw. Wartungslauf."
-    return f"Automatische Freigabe ab {due:%d.%m.%Y %H:%M} ({MODES[mode]}, Wartezeit {pol.get('wait_days', 0)} Tag(e))."
+        return "Wird beim nächsten Repo-Sync bzw. Wartungslauf automatisch freigegeben."
+    return f"Wird am {due:%d.%m.%Y um %H:%M} automatisch freigegeben ({wait} Tag(e) Wartezeit)."
 
 
 class LabTest:
