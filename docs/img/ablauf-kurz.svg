@@ -1,14 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="210" viewBox="0 0 1200 210" font-family="Segoe UI, Helvetica Neue, Helvetica, Arial, sans-serif">
-  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7b83c9"/></marker></defs>
-  <rect width="1200" height="210" rx="14" fill="#fafbfe" stroke="#d8dbe6"/>
-  <line x1="60" y1="70" x2="1140" y2="70" stroke="#7b83c9" stroke-width="2" marker-end="url(#a)"/>
-  <g font-size="13" text-anchor="middle">
-    <g transform="translate(110,0)"><circle cx="0" cy="70" r="9" fill="#46C8A8"/><text y="40" font-weight="700" fill="#1d2240">täglich 05:30</text><text y="104" font-weight="600" fill="#1d2240">Repo-Sync</text><text y="124" fill="#555">OS-Spiegel + neue</text><text y="141" fill="#555">Checkmk-Releases</text><text y="158" fill="#555">Signatur · Snapshot</text></g>
-    <g transform="translate(320,0)"><circle cx="0" cy="70" r="9" fill="#F0B24A"/><text y="40" font-weight="700" fill="#1d2240">Mo 09:00</text><text y="104" font-weight="600" fill="#1d2240">Vorprüfung</text><text y="124" fill="#555">SSH · sudo · Tunnel</text><text y="141" fill="#555">Uhrzeit · Site</text></g>
-    <g transform="translate(530,0)"><circle cx="0" cy="70" r="9" fill="#7b83c9"/><text y="40" font-weight="700" fill="#1d2240">Phase 1</text><text y="104" font-weight="600" fill="#1d2240">OS-Update</text><text y="124" fill="#555">alle Kunden parallel</text><text y="141" fill="#555">Neustart nur wenn nötig</text><text y="158" fill="#555">danach der Master</text></g>
-    <g transform="translate(750,0)"><circle cx="0" cy="70" r="9" fill="#7b83c9"/><text y="40" font-weight="700" fill="#1d2240">Phase 2</text><text y="104" font-weight="600" fill="#1d2240">Checkmk Remote Sites</text><text y="124" fill="#555">alle parallel</text><text y="141" fill="#555">Backup · omd update</text><text y="158" fill="#555">Rollback bei Fehler</text></g>
-    <g transform="translate(950,0)"><circle cx="0" cy="70" r="9" fill="#7b83c9"/><text y="40" font-weight="700" fill="#1d2240">Phase 3</text><text y="104" font-weight="600" fill="#1d2240">Checkmk-Master</text><text y="124" fill="#555">nur wenn alle</text><text y="141" fill="#555">Remote Sites ok</text></g>
-    <g transform="translate(1110,0)"><circle cx="0" cy="70" r="9" fill="#46C8A8"/><text y="40" font-weight="700" fill="#1d2240">Ende</text><text y="104" font-weight="600" fill="#1d2240">Aufräumen</text><text y="124" fill="#555">omd cleanup · Repo</text><text y="141" fill="#555">Bericht · Teams</text></g>
-  </g>
-  <text x="600" y="192" font-size="12" fill="#777" text-anchor="middle">Downtimes werden pro Host automatisch gesetzt und nach dem Update entfernt · neue Schritte nur, wenn noch genug Zeit im Wartungsfenster ist</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="250" viewBox="0 0 1240 250" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker></defs>
+<rect width="1240" height="250" rx="14" fill="#fafbfe" stroke="#d8dbe6"/>
+<rect x="20" y="18" width="478" height="178" rx="10" fill="#f1f2fb" stroke="#7b83c9" stroke-opacity="0.45" stroke-dasharray="5 4"/>
+<text x="32.0" y="36.0" font-size="11.5" font-weight="600" fill="#7b83c9" text-anchor="start">jeden Tag – Neues prüfen</text>
+<rect x="512" y="18" width="708" height="178" rx="10" fill="#eef9f5" stroke="#2f9c80" stroke-opacity="0.45" stroke-dasharray="5 4"/>
+<text x="524.0" y="36.0" font-size="11.5" font-weight="600" fill="#2f9c80" text-anchor="start">im Wartungsfenster – Kunden bekommen nur, was in Repo 2 liegt</text>
+<path d="M40.0,92.0 L1205.0,92.0" fill="none" stroke="#7b83c9" stroke-width="1.3" marker-end="url(#a)"/>
+<circle cx="95" cy="92" r="9" fill="#7b83c9"/>
+<text x="95.0" y="66.0" font-size="12.5" font-weight="700" fill="#1d2240" text-anchor="middle">täglich 05:30</text>
+<text x="95.0" y="126.0" font-size="13" font-weight="600" fill="#1d2240" text-anchor="middle">Repo-Sync</text>
+<text x="95.0" y="145.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">neue Releases und</text>
+<text x="95.0" y="162.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">OS-Stände → Repo 1</text>
+<text x="95.0" y="179.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">Signatur geprüft</text>
+<circle cx="255" cy="92" r="9" fill="#F0B24A"/>
+<text x="255.0" y="66.0" font-size="12.5" font-weight="700" fill="#1d2240" text-anchor="middle">direkt danach</text>
+<text x="255.0" y="126.0" font-size="13" font-weight="600" fill="#1d2240" text-anchor="middle">Labortest</text>
+<text x="255.0" y="145.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">auf der Labor-VM,</text>
+<text x="255.0" y="162.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">wie im Wartungsfenster</text>
+<circle cx="415" cy="92" r="9" fill="#1d2240"/>
+<text x="415.0" y="66.0" font-size="12.5" font-weight="700" fill="#1d2240" text-anchor="middle">Regel / von Hand</text>
+<text x="415.0" y="126.0" font-size="13" font-weight="600" fill="#1d2240" text-anchor="middle">Freigabe</text>
+<text x="415.0" y="145.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">Repo 1 → Repo 2</text>
+<text x="415.0" y="162.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">nur die getestete Datei</text>
+<circle cx="585" cy="92" r="9" fill="#46C8A8"/>
+<text x="585.0" y="66.0" font-size="12.5" font-weight="700" fill="#1d2240" text-anchor="middle">z. B. Mo 09:00</text>
+<text x="585.0" y="126.0" font-size="13" font-weight="600" fill="#1d2240" text-anchor="middle">Vorprüfung</text>
+<text x="585.0" y="145.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">SSH · sudo · Tunnel</text>
+<text x="585.0" y="162.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">Uhrzeit · Site</text>
+<circle cx="725" cy="92" r="9" fill="#7b83c9"/>
+<text x="725.0" y="66.0" font-size="12.5" font-weight="700" fill="#1d2240" text-anchor="middle">Phase 1</text>
+<text x="725.0" y="126.0" font-size="13" font-weight="600" fill="#1d2240" text-anchor="middle">OS-Update</text>
+<text x="725.0" y="145.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">alle Kunden parallel,</text>
+<text x="725.0" y="162.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">danach der Master</text>
+<circle cx="870" cy="92" r="9" fill="#7b83c9"/>
+<text x="870.0" y="66.0" font-size="12.5" font-weight="700" fill="#1d2240" text-anchor="middle">Phase 2</text>
+<text x="870.0" y="126.0" font-size="13" font-weight="600" fill="#1d2240" text-anchor="middle">Remote Sites</text>
+<text x="870.0" y="145.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">Backup · omd update</text>
+<text x="870.0" y="162.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">Rollback bei Fehler</text>
+<circle cx="1015" cy="92" r="9" fill="#7b83c9"/>
+<text x="1015.0" y="66.0" font-size="12.5" font-weight="700" fill="#1d2240" text-anchor="middle">Phase 3</text>
+<text x="1015.0" y="126.0" font-size="13" font-weight="600" fill="#1d2240" text-anchor="middle">Checkmk-Master</text>
+<text x="1015.0" y="145.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">nur wenn alle</text>
+<text x="1015.0" y="162.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">Remote Sites ok</text>
+<circle cx="1150" cy="92" r="9" fill="#46C8A8"/>
+<text x="1150.0" y="66.0" font-size="12.5" font-weight="700" fill="#1d2240" text-anchor="middle">Ende</text>
+<text x="1150.0" y="126.0" font-size="13" font-weight="600" fill="#1d2240" text-anchor="middle">Aufräumen</text>
+<text x="1150.0" y="145.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">omd cleanup · Repo</text>
+<text x="1150.0" y="162.0" font-size="12" font-weight="400" fill="#555" text-anchor="middle">Bericht · Teams</text>
+<text x="620.0" y="228.0" font-size="12" font-weight="400" fill="#777" text-anchor="middle">Downtimes werden pro Host automatisch gesetzt und entfernt · neue Schritte nur, wenn noch genug Zeit im Wartungsfenster ist</text>
 </svg>
