@@ -90,12 +90,12 @@ def render(md):
 
 
 def sections():
-    """[(titel, markdown)] – Kapitel = '## '-Ueberschriften."""
+    """[(titel, markdown)] – Kapitel = '## '-Überschriften."""
     if not HELP_FILE.exists():
         return []
     text = HELP_FILE.read_text(encoding="utf-8")
     parts = re.split(r"(?m)^## ", text)
-    res = [("Ueberblick", parts[0])]
+    res = [("Überblick", parts[0])]
     for p in parts[1:]:
         title, _, body = p.partition("\n")
         res.append((title.strip(), f"## {title}\n{body}"))
@@ -109,7 +109,7 @@ def show(md):
             f.write(text)
             path = f.name
         try:
-            print(dim("Blaettern: Leertaste / Pfeiltasten   Suchen: /Begriff   Zurueck: q"))
+            print(dim("Blättern: Leertaste / Pfeiltasten   Suchen: /Begriff   Zurück: q"))
             subprocess.call(["less", "-R", "-F", "-X", path])
         except KeyboardInterrupt:
             pass
@@ -123,4 +123,4 @@ def show_all():
     if HELP_FILE.exists():
         show(HELP_FILE.read_text(encoding="utf-8"))
     else:
-        print(yellow(f"Hilfedatei fehlt: {HELP_FILE} – bitte install.sh erneut ausfuehren."))
+        print(yellow(f"Hilfedatei fehlt: {HELP_FILE} – bitte install.sh erneut ausführen."))

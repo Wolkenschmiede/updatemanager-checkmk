@@ -99,9 +99,9 @@ class Notifier:
 
 
 def signature_alarm(cfg, log, failures, dry_run=False):
-    """Pakete ohne gueltige Herstellersignatur: im Zustand festhalten und sofort melden.
+    """Pakete ohne gültige Herstellersignatur: im Zustand festhalten und sofort melden.
 
-    Gilt immer – unabhaengig von 'nur bei Problemen' und auch fuer manuell gestartete Laeufe.
+    Gilt immer – unabhängig von 'nur bei Problemen' und auch für manuell gestartete Läufe.
     """
     if not failures:
         return
@@ -138,7 +138,7 @@ def _production(cfg):
 
 
 def cmk_audience(cfg, entry, inv=None):
-    """(bekommt es, fehlt fuer) – welche Sites eine neue Checkmk-Version betrifft."""
+    """(bekommt es, fehlt für) – welche Sites eine neue Checkmk-Version betrifft."""
     inv = inv if inv is not None else load_state().get("inventory", {})
     systems = [c for c in cfg["customers"] if c.get("enabled", True) and c.get("site")]
     if cfg["master"].get("host") and cfg["master"].get("site"):
@@ -159,7 +159,7 @@ def cmk_audience(cfg, entry, inv=None):
 
 
 def announce_new(cfg, log, repo, dry_run=False):
-    """Neue Checkmk-Versionen und OS-Staende im Test-Repo sofort melden (notify.new_versions)."""
+    """Neue Checkmk-Versionen und OS-Stände im Test-Repo sofort melden (notify.new_versions)."""
     if not (repo.new_checkmk or repo.new_os) or not cfg["notify"].get("new_versions", True):
         return False
     nt = Notifier(cfg, log, dry_run)
@@ -212,8 +212,8 @@ def announce_new(cfg, log, repo, dry_run=False):
 
 
 def remind_waiting(cfg, log, repo, dry_run=False):
-    """Erinnerung, wenn eine Freigabe laenger als notify.remind_days auf eine Handlung wartet
-    (Test fehlgeschlagen, manuelle Freigabe offen, Labortest steht aus). Je Stand hoechstens alle
+    """Erinnerung, wenn eine Freigabe länger als notify.remind_days auf eine Handlung wartet
+    (Test fehlgeschlagen, manuelle Freigabe offen, Labortest steht aus). Je Stand höchstens alle
     remind_days Tage. Liefert die Liste der Texte."""
     days = int(cfg["notify"].get("remind_days") or 0)
     if days <= 0:
@@ -267,7 +267,7 @@ def remind_waiting(cfg, log, repo, dry_run=False):
 
 
 def os_major_check(cfg, log, dry_run=False):
-    """Neue OS-Major-Version fuer Kunden/Master? Kein Upgrade – nur festhalten und einmal je System melden."""
+    """Neue OS-Major-Version für Kunden/Master? Kein Upgrade – nur festhalten und einmal je System melden."""
     from .osprofiles import newer_os_major
     inv = load_state().get("inventory", {})
     found = {}
@@ -294,7 +294,7 @@ def os_major_check(cfg, log, dry_run=False):
         if not sent:
             log.warn(f"Teams-Benachrichtigung fehlgeschlagen: {err}")
     for n in fresh:
-        log.info(f"{n}: neue OS-Major-Version verfuegbar ({found[n]['label']} -> {found[n]['latest']})")
+        log.info(f"{n}: neue OS-Major-Version verfügbar ({found[n]['label']} -> {found[n]['latest']})")
 
     def save(s):
         s["os_majors"] = {"time": now().isoformat(timespec="seconds"), "systems": found}
@@ -317,7 +317,7 @@ def _svc(state, name, text, perf="-"):
 
 
 def localcheck_lines(cfg):
-    """Ausgabe fuer den Checkmk-Agenten (Local Check): Status des Update-Managers als Services."""
+    """Ausgabe für den Checkmk-Agenten (Local Check): Status des Update-Managers als Services."""
     st = load_state()
     out = []
     # --- Repo-Aktualisierung (taeglich)
@@ -344,7 +344,7 @@ def localcheck_lines(cfg):
         s = 2 if not lm.get("ok") else (1 if age > interval_h else 0)
         txt = ("Letzter Lauf mit FEHLERN" if not lm.get("ok") else "Letzter Lauf OK") + f" vor {age / 24:.1f} Tagen"
         if lm.get("ok") and age > interval_h:
-            txt += " – Zeitplan pruefen"
+            txt += " – Zeitplan prüfen"
         out.append(_svc(s, "Updatemanager Wartungslauf", txt, f"age_hours={age:.1f}"))
     # --- Systeme (letztes Ergebnis je Host)
     failed = sorted({h for h, rec in st.get("hosts", {}).items()
@@ -371,7 +371,7 @@ def localcheck_lines(cfg):
     if recent:
         last = recent[-1]
         out.append(_svc(2, "Updatemanager Signaturen",
-                        f"{len(recent)} Datei(en) ohne gueltige Herstellersignatur abgelehnt (7 Tage), zuletzt "
+                        f"{len(recent)} Datei(en) ohne gültige Herstellersignatur abgelehnt (7 Tage), zuletzt "
                         f"{last.get('file')}: {last.get('reason')}", f"rejected={len(recent)}"))
     else:
         out.append(_svc(0, "Updatemanager Signaturen", "Keine Ablehnungen in den letzten 7 Tagen", "rejected=0"))
@@ -380,7 +380,7 @@ def localcheck_lines(cfg):
     # --- neue OS-Major-Versionen (nur Info)
     om = (st.get("os_majors") or {}).get("systems") or {}
     if om:
-        out.append(_svc(0, "Updatemanager OS-Versionen", f"Neue OS-Major-Version verfuegbar fuer {len(om)} System(e): "
+        out.append(_svc(0, "Updatemanager OS-Versionen", f"Neue OS-Major-Version verfügbar für {len(om)} System(e): "
                         + ", ".join(f"{n} ({f['current']} -> {f['latest']})" for n, f in sorted(om.items()))
                         + " – kein automatisches Upgrade", f"os_major={len(om)}"))
     else:
@@ -390,14 +390,14 @@ def localcheck_lines(cfg):
         inside, _ = window_info(cfg["schedule"])
         s = cfg["schedule"]
         out.append(_svc(0, "Updatemanager Zeitplan",
-                        f"Wartungsfenster {s['weekdays']} {s['start']}-{s['end']}" + (" – laeuft gerade" if inside else "")))
+                        f"Wartungsfenster {s['weekdays']} {s['start']}-{s['end']}" + (" – läuft gerade" if inside else "")))
     except Exception:
         pass
     return out
 
 
 def _releases_service(cfg, st):
-    """WARN bei fehlgeschlagenem Labortest oder wenn eine Freigabe laenger als remind_days wartet."""
+    """WARN bei fehlgeschlagenem Labortest oder wenn eine Freigabe länger als remind_days wartet."""
     d = st.get("freigaben") or {}
     days = int(cfg["notify"].get("remind_days") or 0) or 7
     entries = [(f"Checkmk {e['version']}", e) for e in (d.get("checkmk") or {}).values()
@@ -421,5 +421,5 @@ def _releases_service(cfg, st):
     if fail:
         return _svc(1, "Updatemanager Freigaben", f"{txt} – Labortest FEHLGESCHLAGEN: {', '.join(fail)}", perf)
     if wait:
-        return _svc(1, "Updatemanager Freigaben", f"{txt} – wartet laenger als {days} Tage: {', '.join(wait)}", perf)
+        return _svc(1, "Updatemanager Freigaben", f"{txt} – wartet länger als {days} Tage: {', '.join(wait)}", perf)
     return _svc(0, "Updatemanager Freigaben", txt, perf)

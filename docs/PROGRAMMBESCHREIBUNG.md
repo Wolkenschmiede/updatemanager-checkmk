@@ -1,6 +1,6 @@
 # updatemanager-checkmk – Programmbeschreibung
 
-Zentrale Updates für Checkmk-Satelliten · Stand: Version 0.5.0
+Zentrale Updates für Checkmk-Satelliten · Stand: Version 0.5.1
 
 ---
 
@@ -15,7 +15,7 @@ Die Kunden-Satelliten (Linux-VMs mit Checkmk Remote Site und Agent) und der Chec
 
 - **Alles zentral im NOC:** Repo, Programm, Kundenliste, Logs und Berichte liegen auf einem Update-Server. Auf den Kunden-VMs liegen keine Skripte und keine Zugangsdaten.
 - **Nur SSH zum Kunden:** Der Update-Server baut die Verbindung auf. Pakete laufen durch einen Reverse-Tunnel in dieser SSH-Verbindung.
-- **Erst testen, dann freigeben:** Neue Releases werden automatisch erkannt und ins Test-Repo (Repo 1) geladen. Zu den Kunden kommt nur, was im Freigabe-Repo (Repo 2) liegt – freigegeben manuell oder automatisch nach Regeln (nach bestandenem Labortest oder ungetestet, jeweils mit Wartezeit). Einzelne Kunden können im Kanal „Sofort“ ungetestet aus dem Test-Repo versorgt werden. Neue Stände werden nach dem Sync automatisch auf Labor-Systemen getestet (gleiches Verfahren wie im Wartungsfenster, danach Prüfung von Diensten, Version und Weboberfläche); Teams meldet neue Stände, Testergebnisse, wartende Freigaben und neue OS-Major-Versionen sofort. Beide Repos lassen sich in der Weboberfläche übersehen und per Klick freigeben; als Archiv (tar/tar.gz, signiertes Manifest) exportieren und mit vollständiger Signaturprüfung wieder importieren. Manuelle Läufe sind jederzeit über Menü oder Weboberfläche möglich.
+- **Erst testen, dann freigeben:** Neue Releases werden automatisch erkannt und in Repo 1 (Test) geladen. Zu den Kunden kommt nur, was in Repo 2 (Freigabe) liegt – freigegeben manuell oder automatisch nach Regeln (nach bestandenem Labortest oder ungetestet, jeweils mit Wartezeit). Mit der Freigabe verschwindet der Eintrag aus Repo 1; Repo 1 enthält also nur, was noch auf Test oder Freigabe wartet. Labor-Systeme und einzelne Kunden im Kanal „auch Ungetestetes“ bekommen beide Repos (zwei Tunnel-Ports). Neue Stände werden nach dem Sync automatisch auf Labor-Systemen getestet (gleiches Verfahren wie im Wartungsfenster, danach Prüfung von Diensten, Version und Weboberfläche); Teams meldet neue Stände, Testergebnisse, wartende Freigaben und neue OS-Major-Versionen sofort. Beide Repos lassen sich in der Weboberfläche übersehen und per Klick freigeben; als Archiv (tar/tar.gz, signiertes Manifest) exportieren und mit vollständiger Signaturprüfung wieder importieren. Manuelle Läufe sind jederzeit über Menü oder Weboberfläche möglich.
 - **Remote Sites vor Master:** Laut Checkmk-Doku werden zuerst alle Remote Sites aktualisiert und zuletzt der Master. Der Master wird nur aktualisiert, wenn alle Remote Sites erfolgreich waren.
 - **Kunden gleichzeitig:** Alle Kunden werden parallel aktualisiert (OS und Checkmk). Die Anzahl gleichzeitiger Kunden ist einstellbar (0 = alle).
 
@@ -40,13 +40,13 @@ Die Kunden-Satelliten (Linux-VMs mit Checkmk Remote Site und Agent) und der Chec
   - **Repo:** spiegelt die OS-Quellen aller bei Kunden eingesetzten Distributionen (aptly für Ubuntu/Debian, dnf-reposync + createrepo für RPM-Systeme) und lädt neue Checkmk-Pakete aus dem Downloadportal. Jeder neue Stand wird als datierter Snapshot gesichert, signiert (GPG) und per nginx veröffentlicht. Die letzten 8 Snapshots dienen als Rückfallebene.
   - **Steuerung:** kennt alle Satelliten aus der Kundenliste, sammelt die Versionsstände ein, entscheidet, was zu tun ist, und führt die Updates per SSH aus.
   - **Zeitplan:** ein systemd-Timer ruft jede Minute `updatemanager-checkmk tick` auf. Änderungen am Zeitplan (Menü oder Weboberfläche) gelten sofort, ohne sudo.
-  - **Bedienung:** CLI-Menü und eine abschaltbare Weboberfläche (Übersicht, Repo, Läufe, Zeitplan, Einstellungen, Hilfe).
+  - **Bedienung:** CLI-Menü und eine abschaltbare Weboberfläche (Übersicht mit „Wartet auf dich“, Freigaben, Systeme, Läufe, Zeitplan, Einstellungen, Hilfe); beide sind nach Aufgaben geordnet.
   - **Berichte:** Log, Laufhistorie, Teams-Benachrichtigung, optional Checkmk-Services (Local Check) auf dem Update-Server.
 - **Checkmk-Master:** wird per SSH aktualisiert (zuletzt). Über die REST-API setzt der Update-Server Downtimes für die betroffenen Hosts.
 
 ### Satelliten beim Kunden
 
-- Als einzige Paketquelle ist das NOC-Repo eingetragen (`http://localhost:3142`), erreichbar nur über den SSH-Tunnel des Update-Servers.
+- Als einzige Paketquelle ist das NOC-Repo eingetragen (`http://localhost:3142`, Labor-Systeme und Kanal „auch Ungetestetes“ zusätzlich Repo 1 unter `http://localhost:3143`), erreichbar nur über den SSH-Tunnel des Update-Servers.
 - Ohne offenen Tunnel kann ein Satellit keine Pakete laden. Updates kommen damit nur aus dem gesteuerten Ablauf.
 
 ## 5. Neue Releases erkennen und bereitstellen

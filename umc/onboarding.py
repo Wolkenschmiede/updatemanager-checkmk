@@ -1,9 +1,9 @@
-"""Einrichtung abschliessen: Checkliste und gefuehrter Durchgang.
+"""Einrichtung abschließen: Checkliste und geführter Durchgang.
 
-Nach dem Assistenten (und jederzeit ueber Menue 'e') werden die restlichen Schritte erledigt:
-Update-Server einrichten, REST-API pruefen, Master und Kunden vorbereiten, Repo synchronisieren,
-Verbindung testen, Zeitplan aktivieren – optional Weboberflaeche und Teams.
-Die Checkliste zeigt jederzeit, was noch fehlt (Menue, Weboberflaeche, 'updatemanager-checkmk checklist').
+Nach dem Assistenten (und jederzeit über Menü 'e') werden die restlichen Schritte erledigt:
+Update-Server einrichten, REST-API prüfen, Master und Kunden vorbereiten, Repo synchronisieren,
+Verbindung testen, Zeitplan aktivieren – optional Weboberfläche und Teams.
+Die Checkliste zeigt jederzeit, was noch fehlt (Menü, Weboberfläche, 'updatemanager-checkmk checklist').
 """
 import re
 
@@ -31,17 +31,17 @@ def _short(msg):
 
 def _fix_target(role, t):
     if role == "Labor":
-        return f"Menü l → 1 → {t['name']} → 4"
-    return "Menü 3 → 4" if role == "Master" else f"Menü 2 → {t['name']} → 4"
+        return f"Menü 2 → {t['name']} → 4"
+    return "Menü 2 → Master → 4" if role == "Master" else f"Menü 2 → {t['name']} → 4"
 
 
 def forget(name):
-    """Nach dem Aendern/Loeschen eines Systems: altes Testergebnis verwerfen."""
+    """Nach dem Ändern/Löschen eines Systems: altes Testergebnis verwerfen."""
     update_state(lambda s: s.get("preflight", {}).pop(name, None))
 
 
 def needs_prepare(p):
-    """Muss das System (noch) vorbereitet werden? Ein leeres Repo zaehlt nicht dazu."""
+    """Muss das System (noch) vorbereitet werden? Ein leeres Repo zählt nicht dazu."""
     if not p:
         return True
     if p.get("ok"):
@@ -59,11 +59,11 @@ def checklist(cfg, with_timer=True, timer_state=None):
     def add(key, ok, text, fix, web=None):
         items.append({"key": key, "ok": bool(ok), "text": text, "fix": fix, "web": web})
 
-    add("server", server_ready(cfg), "Update-Server eingerichtet (aptly, nginx, Repo-Schlüssel)", "Menü 9 → 2")
+    add("server", server_ready(cfg), "Update-Server eingerichtet (aptly, nginx, Repo-Schlüssel)", "Menü 5 → 5 → 2")
     api = st.get("api_check") or {}
     add("api", api.get("ok"),
         "REST-API des Masters erreichbar" + ("" if api.get("ok") or not api else f" – {api.get('msg')}"),
-        "Menü 3 → 2 (testen) bzw. 3 → 1 (Secret)")
+        "Menü 2 → Master → 2 (testen) bzw. → 1 (Secret)")
     for role, t in _targets(cfg):
         p = pre.get(t["name"])
         n = f"{role} {t['name']}"
@@ -76,16 +76,16 @@ def checklist(cfg, with_timer=True, timer_state=None):
                 _fix_target(role, t))
         elif "Tunnel" in p.get("msg", ""):
             add(f"sys:{t['name']}", False, f"{n}: vorbereitet, aber Repo noch leer",
-                "Menü 6 (Repo synchronisieren), danach Verbindung testen", web="repo-sync")
+                "Menü 5 → 1 → 1 (Repo aktualisieren), danach Verbindung testen", web="repo-sync")
         else:
-            add(f"sys:{t['name']}", False, f"{n}: {_short(p.get('msg'))}", "Verbindung testen: Menü 7 → 1",
+            add(f"sys:{t['name']}", False, f"{n}: {_short(p.get('msg'))}", "Verbindung testen: Menü 3 → 1",
                 web="check")
-    add("repo", st.get("last_sync"), "Repo synchronisiert (OS-Spiegel und Checkmk-Pakete)", "Menü 6", web="repo-sync")
+    add("repo", st.get("last_sync"), "Repo synchronisiert (OS-Spiegel und Checkmk-Pakete)", "Menü 5 → 1 → 1", web="repo-sync")
     if with_timer:
         add("timer", (timer_state if timer_state is not None else setup.timer_state()) == "neu", "Zeitplan aktiv (täglicher Repo-Sync, Wartungsfenster)",
             "Menü 4 → 2")
     if not cfg["master"].get("host"):
-        add("master", False, "Master eingetragen", "Menü 3 → 1")
+        add("master", False, "Master eingetragen", "Menü 2 → m")
     return items
 
 
@@ -117,14 +117,14 @@ def onboard_target(ctx, t, role, log=None):
     """Ein System vorbereiten und testen; bei leerem Repo anbieten, es zu synchronisieren."""
     from .menu import repo_sync, run_job
     log = log or Log()
-    print(dim(f"  Dafuer wird ein Admin-Login auf {t['host']} gebraucht (Benutzer mit sudo-Recht, nicht svc-update)."))
+    print(dim(f"  Dafür wird ein Admin-Login auf {t['host']} gebraucht (Benutzer mit sudo-Recht, nicht svc-update)."))
     if not setup.push_prepare(ctx.cfg, t, log):
-        print(yellow(f"  {role} {t['name']} nicht vorbereitet – spaeter ueber {_fix_target(role, t)} nachholen."))
+        print(yellow(f"  {role} {t['name']} nicht vorbereitet – später über {_fix_target(role, t)} nachholen."))
         return False
     ok = run_job(ctx, None, lambda lg, r, a, rp, u: u.check_all([t["name"]]))
     if not ok:
         p = load_state().get("preflight", {}).get(t["name"], {})
-        if "Tunnel" in p.get("msg", "") and ask_yes("Das Repo hat noch keine Pakete fuer dieses System. Jetzt synchronisieren?", True):
+        if "Tunnel" in p.get("msg", "") and ask_yes("Das Repo hat noch keine Pakete für dieses System. Jetzt synchronisieren?", True):
             run_job(ctx, "repo-sync", lambda lg, r, a, rp, u: repo_sync(ctx.cfg, lg, r, a, rp, u, manual=True))
             ok = run_job(ctx, None, lambda lg, r, a, rp, u: u.check_all([t["name"]]))
     if ok:
@@ -133,18 +133,18 @@ def onboard_target(ctx, t, role, log=None):
 
 
 def finish(ctx):
-    """Alle offenen Schritte nacheinander anbieten. Alles ist ueberspringbar und spaeter nachholbar."""
+    """Alle offenen Schritte nacheinander anbieten. Alles ist überspringbar und später nachholbar."""
     from .menu import repo_sync, run_job
-    header("Einrichtung abschliessen")
+    header("Einrichtung abschließen")
     print("Jetzt werden die restlichen Schritte erledigt, danach laufen die Updates automatisch.")
-    print(dim("Jeder Schritt laesst sich mit 'n' ueberspringen und spaeter im Hauptmenue unter 'e' nachholen."))
+    print(dim("Jeder Schritt lässt sich mit 'n' überspringen und später im Hauptmenü unter 'e' nachholen."))
     log = Log("einrichtung")
     total = 6
 
     _step(1, total, "Update-Server")
     if server_ready(ctx.cfg):
         print(green("  bereits eingerichtet"))
-    elif ask_yes("Update-Server jetzt einrichten (Pakete, nginx, Repo-Schluessel – braucht sudo)?", True):
+    elif ask_yes("Update-Server jetzt einrichten (Pakete, nginx, Repo-Schlüssel – braucht sudo)?", True):
         setup.system_setup(ctx.cfg, log)
         ctx.save()
 
@@ -157,7 +157,7 @@ def finish(ctx):
     pre = load_state().get("preflight", {})
     unknown = [t["name"] for _, t in _targets(ctx.cfg) if t["name"] not in pre]
     if unknown and server_ready(ctx.cfg):
-        print(dim("  Pruefe zuerst, welche Systeme schon vorbereitet sind ..."))
+        print(dim("  Prüfe zuerst, welche Systeme schon vorbereitet sind ..."))
         run_job(ctx, None, lambda lg, r, a, rp, u: u.check_all(unknown))
         pre = load_state().get("preflight", {})
     todo = [(r, t) for r, t in _targets(ctx.cfg) if needs_prepare(pre.get(t["name"]))]
@@ -165,7 +165,7 @@ def finish(ctx):
         print(green("  alle Systeme sind vorbereitet"))
     for role, t in todo:
         if ask_yes(f"{role} {t['name']} ({t['host']}) jetzt vorbereiten?", True):
-            print(dim(f"  Dafuer wird ein Admin-Login auf {t['host']} gebraucht (Benutzer mit sudo-Recht, nicht svc-update)."))
+            print(dim(f"  Dafür wird ein Admin-Login auf {t['host']} gebraucht (Benutzer mit sudo-Recht, nicht svc-update)."))
             setup.push_prepare(ctx.cfg, t, log)
 
     _step(4, total, "Repo synchronisieren")
@@ -182,13 +182,13 @@ def finish(ctx):
     _step(6, total, "Zeitplan")
     if setup.timer_state() == "neu":
         print(green("  bereits aktiv"))
-    elif ask_yes("Zeitplan jetzt aktivieren (taeglicher Repo-Sync, Updates im Wartungsfenster – braucht sudo)?", True):
+    elif ask_yes("Zeitplan jetzt aktivieren (täglicher Repo-Sync, Updates im Wartungsfenster – braucht sudo)?", True):
         setup.install_timers(ctx.cfg, log)
 
     print()
     print(bold("Optional"))
     from . import webui
-    if not webui._timer_active(webui.UNIT) and ask_yes("Weboberflaeche einschalten?", False):
+    if not webui._timer_active(webui.UNIT) and ask_yes("Weboberfläche einschalten?", False):
         webui.web_on(ctx.cfg)
     if not ctx.cfg["notify"].get("teams") and ask_yes("Teams-Benachrichtigung einrichten?", False):
         from .menu import teams_setup
@@ -196,4 +196,4 @@ def finish(ctx):
     log.close()
     print_checklist(ctx.cfg)
     print(dim("\n  Später weitere Kunden: Menü 2 → n (führt durch Anlegen, Vorbereiten und Testen)."))
-    print(dim("  Kurzanleitung: updatemanager-checkmk -h   ausfuehrlich: updatemanager-checkmk --help"))
+    print(dim("  Kurzanleitung: updatemanager-checkmk -h   ausführlich: updatemanager-checkmk --help"))

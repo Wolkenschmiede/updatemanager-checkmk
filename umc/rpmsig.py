@@ -1,14 +1,14 @@
-"""Herstellersignatur der rpm-Spiegel (RHEL-Familie, SUSE) pruefen.
+"""Herstellersignatur der rpm-Spiegel (RHEL-Familie, SUSE) prüfen.
 
-Jedes Paket, das reposync laedt, muss mit einem Schluessel des Herstellers signiert sein.
-Die Schluessel werden je Betriebssystem-Profil gehalten:
+Jedes Paket, das reposync lädt, muss mit einem Schlüssel des Herstellers signiert sein.
+Die Schlüssel werden je Betriebssystem-Profil gehalten:
 
-  state/vendor-keys/<profil>/<fingerabdruck>.asc   ein Schluessel je Datei (armored)
+  state/vendor-keys/<profil>/<fingerabdruck>.asc   ein Schlüssel je Datei (armored)
 
-Herkunft: die Schluessel-Adressen im Profil ('gpg_keys', https-Adressen oder Dateien auf dem
+Herkunft: die Schlüssel-Adressen im Profil ('gpg_keys', https-Adressen oder Dateien auf dem
 Update-Server) oder ein manueller Import (`updatemanager-checkmk vendor-keys import`).
-Beim ersten Laden werden die Fingerabdruecke festgehalten (state.json -> vendor_keys) und im Log
-angezeigt; spaeter geladene Schluessel muessen dazu passen. Den Fingerabdruck einmal mit der
+Beim ersten Laden werden die Fingerabdrücke festgehalten (state.json -> vendor_keys) und im Log
+angezeigt; später geladene Schlüssel müssen dazu passen. Den Fingerabdruck einmal mit der
 Seite des Herstellers vergleichen.
 """
 import shutil
@@ -34,7 +34,7 @@ def _gpg(home, *args, data=None):
 
 
 def split_keys(data):
-    """Armored/binaere Schluesseldaten -> {fingerabdruck: armored_text} (nur Primaerschluessel)."""
+    """Armored/binäre Schlüsseldaten -> {fingerabdruck: armored_text} (nur Primärschlüssel)."""
     if not shutil.which("gpg"):
         raise VendorKeyError("gpg fehlt auf dem Update-Server (Paket gnupg)")
     with tempfile.TemporaryDirectory() as d:
@@ -42,7 +42,7 @@ def split_keys(data):
         home.chmod(0o700)
         r = _gpg(home, "--import", data=data)
         if r.returncode not in (0, 2):
-            raise VendorKeyError("Schluessel nicht lesbar: " + r.stderr.decode(errors="replace")[-200:])
+            raise VendorKeyError("Schlüssel nicht lesbar: " + r.stderr.decode(errors="replace")[-200:])
         out = _gpg(home, "--with-colons", "--fingerprint").stdout.decode(errors="replace")
         fprs, prim = [], False
         for line in out.splitlines():
@@ -56,7 +56,7 @@ def split_keys(data):
         for fpr in fprs:
             res[fpr] = _gpg(home, "--armor", "--export", fpr).stdout.decode()
         if not res:
-            raise VendorKeyError("keine Schluessel in den Daten gefunden")
+            raise VendorKeyError("keine Schlüssel in den Daten gefunden")
         return res
 
 
@@ -84,19 +84,19 @@ def key_files(pid):
 
 
 def store_keys(pid, keys, source, log, allow_new=False):
-    """Schluessel ablegen. Ohne allow_new muessen bereits festgehaltene Fingerabdruecke passen."""
+    """Schlüssel ablegen. Ohne allow_new müssen bereits festgehaltene Fingerabdrücke passen."""
     known = set(pinned(pid))
     fresh = [f for f in keys if f not in known]
     if known and fresh and not allow_new:
         raise VendorKeyError(f"{source}: unbekannter Fingerabdruck {', '.join(fresh)} – erwartet {', '.join(sorted(known))}. "
-                        "Hat der Hersteller den Schluessel gewechselt? Fingerabdruck auf dessen Seite pruefen und "
+                        "Hat der Hersteller den Schlüssel gewechselt? Fingerabdruck auf dessen Seite prüfen und "
                         "mit 'updatemanager-checkmk vendor-keys import' bewusst aufnehmen.")
     d = KEY_DIR / pid
     d.mkdir(parents=True, exist_ok=True)
     for fpr, text in keys.items():
         (d / f"{fpr}.asc").write_text(text)
         if fpr in fresh:
-            log.warn(f"  {pid}: Herstellerschluessel aufgenommen – Fingerabdruck {fpr} (Quelle {source}). "
+            log.warn(f"  {pid}: Herstellerschlüssel aufgenommen – Fingerabdruck {fpr} (Quelle {source}). "
                      "Bitte einmal mit der Seite des Herstellers vergleichen.")
 
     def _save(s):
@@ -114,11 +114,11 @@ def loaded_sources(pid):
 
 
 def ensure_keys(p, log, opener=None):
-    """Schluessel eines Profils bereitstellen.
+    """Schlüssel eines Profils bereitstellen.
 
     Jede hinterlegte Quelle wird genau einmal geladen und ihr Fingerabdruck festgehalten. Eine neu eingetragene
-    Quelle (bewusste Aenderung im Menue) darf einen neuen Schluessel mitbringen; bereits geladene Quellen werden
-    nicht erneut abgerufen. Sind Schluessel festgehalten, die Dateien aber weg, muessen neu geladene passen.
+    Quelle (bewusste Änderung im Menü) darf einen neuen Schlüssel mitbringen; bereits geladene Quellen werden
+    nicht erneut abgerufen. Sind Schlüssel festgehalten, die Dateien aber weg, müssen neu geladene passen.
     """
     pid = p["id"]
     sources = [str(s).strip() for s in p.get("gpg_keys", []) if str(s).strip()]
@@ -140,11 +140,11 @@ def ensure_keys(p, log, opener=None):
     files = key_files(pid)
     for msg in problems:
         if files:
-            log.warn(f"  {pid}: Schluesselquelle uebersprungen – {msg}")
+            log.warn(f"  {pid}: Schlüsselquelle übersprungen – {msg}")
     if not files:
-        raise VendorKeyError(f"{pid}: kein Signaturschluessel des Herstellers vorhanden"
+        raise VendorKeyError(f"{pid}: kein Signaturschlüssel des Herstellers vorhanden"
                              + (f" ({'; '.join(problems)})" if problems else "")
-                             + " – im Menue Repository -> Betriebssysteme eintragen oder 'updatemanager-checkmk "
+                             + " – im Menü 5 -> 1 -> 7 (Betriebssysteme) eintragen oder 'updatemanager-checkmk "
                              f"vendor-keys import {pid} DATEI' (z. B. /etc/pki/rpm-gpg/RPM-GPG-KEY-... von einem "
                              "System dieses Betriebssystems)")
     return files
@@ -157,13 +157,13 @@ def reset_keys(pid):
 
 # ================================================================ Pruefung
 class RpmVerifier:
-    """Prueft rpm-Pakete mit rpmkeys gegen eine eigene, temporaere Schluesseldatenbank."""
+    """Prüft rpm-Pakete mit rpmkeys gegen eine eigene, temporäre Schlüsseldatenbank."""
 
     def __init__(self, keyfiles):
         if not shutil.which("rpmkeys"):
-            raise VendorKeyError("rpmkeys fehlt – RPM-Werkzeuge installieren (Menue 9 -> 2)")
+            raise VendorKeyError("rpmkeys fehlt – RPM-Werkzeuge installieren (Menü 5 -> 5 -> 2)")
         if not keyfiles:
-            raise VendorKeyError("keine Schluessel")
+            raise VendorKeyError("keine Schlüssel")
         self._tmp = tempfile.TemporaryDirectory()
         self.db = Path(self._tmp.name) / "db"
         self.db.mkdir()
@@ -171,7 +171,7 @@ class RpmVerifier:
             r = subprocess.run(["rpmkeys", "--dbpath", str(self.db), "--import", str(k)],
                                capture_output=True, timeout=60)
             if r.returncode:
-                raise VendorKeyError(f"Schluessel {Path(k).name} nicht importierbar: "
+                raise VendorKeyError(f"Schlüssel {Path(k).name} nicht importierbar: "
                                 + (r.stderr or r.stdout).decode(errors="replace")[-200:])
 
     def close(self):
@@ -184,7 +184,7 @@ class RpmVerifier:
         self.close()
 
     def check(self, files, batch=200):
-        """{datei: (ok, text)} fuer alle Dateien. ok nur bei gueltiger Signatur eines bekannten Schluessels."""
+        """{datei: (ok, text)} für alle Dateien. ok nur bei gültiger Signatur eines bekannten Schlüssels."""
         res = {}
         files = [str(f) for f in files]
         for i in range(0, len(files), batch):

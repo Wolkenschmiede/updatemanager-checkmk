@@ -1,12 +1,12 @@
 """Zeitplan ohne feste Timer-Zeiten: Ein Timer ruft jede Minute 'updatemanager-checkmk tick' auf.
 
-tick prueft anhand der Einstellungen, ob Repo-Sync oder Wartungslauf faellig sind, und startet sie.
-Vorteil: Aenderungen am Zeitplan (Menue oder Weboberflaeche) gelten sofort – ohne sudo.
+tick prüft anhand der Einstellungen, ob Repo-Sync oder Wartungslauf fällig sind, und startet sie.
+Vorteil: Änderungen am Zeitplan (Menü oder Weboberfläche) gelten sofort – ohne sudo.
 
-Faellig ist
+Fällig ist
   - der Repo-Sync, wenn heute die eingestellte Uhrzeit erreicht ist (bis 6 Std. danach wird nachgeholt),
-  - der Wartungslauf, wenn das Wartungsfenster laeuft und in diesem Fenster noch kein Lauf war.
-Jeder 'Termin' (Datum + Uhrzeit) laeuft genau einmal. Wird die Uhrzeit geaendert, entsteht ein neuer Termin –
+  - der Wartungslauf, wenn das Wartungsfenster läuft und in diesem Fenster noch kein Lauf war.
+Jeder 'Termin' (Datum + Uhrzeit) läuft genau einmal. Wird die Uhrzeit geändert, entsteht ein neuer Termin –
 liegt er schon in der Vergangenheit, wird er nicht nachgeholt (siehe mark_past).
 """
 import datetime as _dt
@@ -22,7 +22,7 @@ def _today_at(now, hhmm):
 
 
 def slots(cfg, now=None):
-    """(sync_key, sync_zeit, wartung_key, wartung_beginn, wartung_ende, heute_wartungstag) fuer heute."""
+    """(sync_key, sync_zeit, wartung_key, wartung_beginn, wartung_ende, heute_wartungstag) für heute."""
     s = cfg["schedule"]
     now = now or tznow(s.get("timezone", "Europe/Berlin"))
     day = now.strftime("%Y-%m-%d")
@@ -36,7 +36,7 @@ def slots(cfg, now=None):
 
 
 def due(cfg, st=None):
-    """Liste der jetzt faelligen Befehle (Reihenfolge: erst Sync, dann Wartung)."""
+    """Liste der jetzt fälligen Befehle (Reihenfolge: erst Sync, dann Wartung)."""
     st = st if st is not None else load_state()
     done = st.get("schedule_done", {})
     sk, sync_at, mk, start, end, is_day, now = slots(cfg)
@@ -49,7 +49,7 @@ def due(cfg, st=None):
 
 
 def mark_past(cfg):
-    """Nach einer Aenderung des Zeitplans: Termine von heute, die schon vorbei sind, nicht mehr nachholen."""
+    """Nach einer Änderung des Zeitplans: Termine von heute, die schon vorbei sind, nicht mehr nachholen."""
     sk, sync_at, mk, start, end, is_day, now = slots(cfg)
 
     def fn(st):
@@ -66,7 +66,7 @@ def mark(cmd, key):
 
 
 def next_runs(cfg):
-    """Naechste Termine als Text (fuer Menue und Weboberflaeche)."""
+    """Nächste Termine als Text (für Menü und Weboberfläche)."""
     s = cfg["schedule"]
     sk, sync_at, mk, start, end, is_day, now = slots(cfg)
     done = load_state().get("schedule_done", {})
@@ -88,17 +88,17 @@ def next_runs(cfg):
         nxt_win = st_
         break
     fmt = "%a %d.%m. %H:%M"
-    out = [f"Repo-Sync: taeglich {s['repo_sync']}  ->  naechster Lauf {nxt_sync.strftime(fmt)}"]
+    out = [f"Repo-Sync: täglich {s['repo_sync']}  ->  nächster Lauf {nxt_sync.strftime(fmt)}"]
     if nxt_win:
         running = nxt_win <= now
         out.append(f"Wartungsfenster: {weekdays_de(s['weekdays'])} {s['start']}-{s['end']}  ->  "
-                   + ("laeuft jetzt (Lauf startet innerhalb einer Minute)" if running else
-                      f"naechster Lauf {nxt_win.strftime(fmt)}"))
+                   + ("läuft jetzt (Lauf startet innerhalb einer Minute)" if running else
+                      f"nächster Lauf {nxt_win.strftime(fmt)}"))
     return out
 
 
 def tick(cfg):
-    """Vom Minuten-Timer aufgerufen. Startet faellige Laeufe nacheinander."""
+    """Vom Minuten-Timer aufgerufen. Startet fällige Läufe nacheinander."""
     from . import cli
     jobs = due(cfg)
     for cmd, key in jobs:

@@ -1,4 +1,4 @@
-"""Einfache Terminal-Dialoge: Fragen, Ja/Nein, Auswahlmenues, Tabellen."""
+"""Einfache Terminal-Dialoge: Fragen, Ja/Nein, Auswahlmenüs, Tabellen."""
 import getpass
 import os
 import shutil
@@ -44,7 +44,7 @@ def ask_int(label, default, lo=None, hi=None):
         if lo is not None and n < lo:
             return f"Mindestens {lo}"
         if hi is not None and n > hi:
-            return f"Hoechstens {hi}"
+            return f"Höchstens {hi}"
         return None
     return int(ask(label, default, validate=check))
 
@@ -79,28 +79,42 @@ def header(title):
     print(bold(cyan(f"── {title} " + "─" * max(0, width - len(title) - 4))))
 
 
-def menu(title, items, back="Zurueck", info=None):
-    """items: Liste von (taste, text). Liefert die Taste oder None (= zurueck)."""
-    header(title)
-    if info:
-        for line in info:
-            print(f"  {line}")
-        print()
+def menu(title, items, back="Zurück", info=None, help=None):
+    """items: Liste von (taste, text) oder (taste, text, erklärung). Liefert die Taste oder None (= zurück).
+    help: kurze Hilfe zu diesem Menü (Zeilen) – erscheint mit '?'."""
     keys = {}
-    for key, text in items:
-        if key is None:
-            print()
-            continue
-        keys[str(key).lower()] = key
-        print(f"  {bold(key)}) {text}")
-    print(f"  {bold('0')}) {back}")
+    width = max([len(str(it[1])) for it in items if it[0] is not None and len(it) > 2] or [0])
     while True:
-        v = _input("Auswahl: ").strip().lower()
-        if v in ("0", "q"):
-            return None
-        if v in keys:
-            return keys[v]
-        print(red("  Ungueltige Auswahl"))
+        header(title)
+        if info:
+            for line in info:
+                print(f"  {line}")
+            print()
+        for it in items:
+            key, text = it[0], it[1]
+            if key is None:
+                print(f"  {dim(text)}" if text else "")
+                continue
+            keys[str(key).lower()] = key
+            desc = it[2] if len(it) > 2 and it[2] else ""
+            pad = " " * max(1, width - len(strip_ansi(str(text))) + 2)
+            print(f"  {bold(key)}) {text}" + (f"{pad}{dim(desc)}" if desc else ""))
+        if help:
+            print(f"  {bold('?')}) {dim('Hilfe zu diesem Menü')}")
+        print(f"  {bold('0')}) {back}")
+        while True:
+            v = _input("Auswahl: ").strip().lower()
+            if v in ("0", "q"):
+                return None
+            if v in keys:
+                return keys[v]
+            if v == "?" and help:
+                print()
+                for line in help:
+                    print(f"  {line}")
+                pause()
+                break                       # Menue neu anzeigen
+            print(red("  Ungültige Auswahl" + (" – ? zeigt die Hilfe" if help else "")))
 
 
 def table(headers, rows, indent="  "):
@@ -117,7 +131,7 @@ def table(headers, rows, indent="  "):
     for r in rows:
         print(fmt(r))
     if not rows:
-        print(indent + dim("(keine Eintraege)"))
+        print(indent + dim("(keine Einträge)"))
 
 
 def pause():
@@ -130,7 +144,7 @@ def pause():
 def page(path):
     """Datei anzeigen – mit less, falls vorhanden und Terminal interaktiv."""
     if os.isatty(1) and shutil.which("less"):
-        print(dim("Blaettern: Leertaste/Pfeiltasten   Suchen: /Begriff   Beenden: q"))
+        print(dim("Blättern: Leertaste/Pfeiltasten   Suchen: /Begriff   Beenden: q"))
         try:
             subprocess.call(["less", "-R", "-F", "-P", "Leertaste = weiter, q = beenden", str(path)])
         except KeyboardInterrupt:

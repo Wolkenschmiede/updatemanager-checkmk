@@ -1,4 +1,4 @@
-"""Tests der Herstellersignatur-Pruefung (Etappe 1): Checkmk-Pakete, rpm-Spiegel, Quarantaene, Rollout."""
+"""Tests der Herstellersignatur-Prüfung (Etappe 1): Checkmk-Pakete, rpm-Spiegel, Quarantäne, Rollout."""
 import copy
 import json
 import shutil
@@ -288,7 +288,7 @@ class RepoFlowTest(unittest.TestCase):
         try:
             r2 = Repo(cfg, Log(echo=False))
             self.assertEqual(r2.verify_store(), -1)
-            self.assertTrue(dest.exists(), "bei nicht moeglicher Pruefung darf nichts aussortiert werden")
+            self.assertTrue(dest.exists(), "bei nicht möglicher Prüfung darf nichts aussortiert werden")
             self.assertEqual(r2.sig_failures, [])
             ok, _ = r2.verify_for_rollout(p, "community", self.VER)
             self.assertFalse(ok)

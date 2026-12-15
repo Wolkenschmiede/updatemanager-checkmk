@@ -1,6 +1,6 @@
-"""Weboberflaeche: kleiner HTTP-Server (nur Python-Standardbibliothek) mit Login, JSON-API und Laeufen.
+"""Weboberfläche: kleiner HTTP-Server (nur Python-Standardbibliothek) mit Login, JSON-API und Läufen.
 
-Alle Aktionen, die etwas veraendern (Updates, Repo, Downloads), laufen als eigener Prozess
+Alle Aktionen, die etwas verändern (Updates, Repo, Downloads), laufen als eigener Prozess
 'updatemanager-checkmk <befehl>' – also exakt wie auf der Kommandozeile bzw. im Zeitplan.
 """
 import datetime as _dt
@@ -140,7 +140,7 @@ JOB_TIMEOUT_DEFAULT = 180
 
 # befehl: (titel, argumente, erlaubte optionen, veraendert etwas)
 JOB_TYPES = {
-    "check": ("Vorpruefung", [], {"only"}, False),
+    "check": ("Vorprüfung", [], {"only"}, False),
     "inventory": ("Systeme erfassen", [], {"only"}, False),
     "repo-sync": ("Repo aktualisieren", [], set(), True),
     "update-os": ("OS-Update", [], {"only", "no_master", "dry_run"}, True),
@@ -149,17 +149,17 @@ JOB_TYPES = {
     "edition-switch": ("Edition wechseln", ["edition"], {"dry_run"}, True),
     "checkmk-check": ("Checkmk-Versionen suchen", [], {"dry_run"}, True),
     "checkmk-fetch": ("Checkmk-Version laden", ["version"], {"dry_run"}, True),
-    "checkmk-delete": ("Checkmk-Paket loeschen", ["version"], {"profile", "edition", "dry_run"}, True),
+    "checkmk-delete": ("Checkmk-Paket löschen", ["version"], {"profile", "edition", "dry_run"}, True),
     "checkmk-cleanup": ("Checkmk-Pakete bereinigen", [], {"dry_run"}, True),
-    "repo-cleanup": ("Alte Repo-Staende aufraeumen", [], {"dry_run"}, True),
+    "repo-cleanup": ("Alte Repo-Stände aufräumen", [], {"dry_run"}, True),
     "repo-rollback": ("Repo-Rollback", ["profile_id", "snapshot"], {"dry_run"}, True),
     "notify-test": ("Teams-Testnachricht", [], set(), False),
-    "lab-rollback": ("Labor: Testsysteme zuruecksetzen", [], {"only", "checkmk", "os", "clear_repo", "dry_run"}, True),
+    "lab-rollback": ("Labor: Testsysteme zurücksetzen", [], {"only", "checkmk", "os", "clear_repo", "dry_run"}, True),
     # Freigaben, Labortest, Export/Import – Argumente baut _release_args
     "release": ("Freigeben", [], {"dry_run"}, True),
-    "revoke": ("Freigabe zurueckziehen", [], {"dry_run"}, True),
+    "revoke": ("Freigabe zurückziehen", [], {"dry_run"}, True),
     "test-result": ("Testergebnis eintragen", [], set(), True),
-    "auto-release": ("Automatische Freigabe pruefen", [], {"dry_run"}, True),
+    "auto-release": ("Automatische Freigabe prüfen", [], {"dry_run"}, True),
     "labtest": ("Labortest", [], {"dry_run"}, True),
     "checkmk-import": ("Checkmk-Paket aufnehmen", [], {"dry_run"}, True),
     "repo-export": ("Repo exportieren", [], set(), True),
@@ -167,7 +167,7 @@ JOB_TYPES = {
 }
 _V_COMMENT = re.compile(r"^[^\x00-\x1f\x7f]{0,300}$")
 _V_FPR = re.compile(r"^[0-9A-Fa-f ]{40,50}$")
-UPLOAD_MAX = 64 << 30                       # 64 GiB (Exporte mit OS-Spiegeln koennen gross sein)
+UPLOAD_MAX = 64 << 30                       # 64 GiB (Exporte mit OS-Spiegeln koennen groß sein)
 _V_UPLOAD = re.compile(r"^[0-9a-f]{12}/[A-Za-z0-9][A-Za-z0-9._+-]{0,200}$")      # <zufall>/<dateiname>
 
 
@@ -185,11 +185,11 @@ def _upload_path(cfg, token):
 
 
 def _release_args(cfg, body):
-    """Argumente fuer Freigabe-, Labortest- und Archiv-Laeufe. Liefert (titel, args, aufraeumen)."""
+    """Argumente für Freigabe-, Labortest- und Archiv-Läufe. Liefert (titel, args, aufräumen)."""
     cmd = body.get("cmd")
     comment = str(body.get("comment") or "").strip()
     if not _V_COMMENT.match(comment):
-        raise ValueError("Kommentar: hoechstens 300 Zeichen, keine Zeilenumbrueche")
+        raise ValueError("Kommentar: höchstens 300 Zeichen, keine Zeilenumbrüche")
     stream = body.get("stream")
     args, title, cleanup = [cmd], JOB_TYPES[cmd][0], []
     ed = str(body.get("edition") or cfg["checkmk"]["edition"])
@@ -211,11 +211,11 @@ def _release_args(cfg, body):
     def snapshot(required=False):
         sn = str(body.get("snapshot") or "").strip()
         if (required or sn) and not _V_TOKEN.match(sn):
-            raise ValueError("Ungueltiger Stand")
+            raise ValueError("Ungültiger Stand")
         return sn
     if cmd in ("release", "revoke", "test-result", "labtest") and stream not in ("checkmk", "os") \
             and not (cmd == "labtest" and stream == "offen"):
-        raise ValueError("Checkmk oder OS waehlen")
+        raise ValueError("Checkmk oder OS wählen")
     if cmd in ("release", "revoke"):
         if stream == "checkmk":
             v = version()
@@ -295,7 +295,7 @@ _PROBE_LOCK = threading.Lock()
 
 
 def _ext_lock_held():
-    """True, wenn gerade ein Lauf die Sperre haelt (Zeitplan / Terminal / Weboberflaeche)."""
+    """True, wenn gerade ein Lauf die Sperre hält (Zeitplan / Terminal / Weboberfläche)."""
     path = STATE_DIR / "run.lock"
     if not path.exists():
         return False
@@ -337,7 +337,7 @@ class Jobs:
         return self._build(cfg, body)[:2]
 
     def _build(self, cfg, body):
-        """(titel, argumente, dateien zum Aufraeumen nach dem Lauf)"""
+        """(titel, argumente, dateien zum Aufräumen nach dem Lauf)"""
         cmd = body.get("cmd")
         if cmd not in JOB_TYPES:
             raise ValueError("Unbekannte Aktion")
@@ -353,7 +353,7 @@ class Jobs:
             if n == "edition" and v not in EDITION_RANK:
                 raise ValueError("Unbekannte Edition")
             if n in ("profile_id", "snapshot") and not _V_TOKEN.match(v):
-                raise ValueError(f"Ungueltiger Wert fuer {n}")
+                raise ValueError(f"Ungültiger Wert für {n}")
             args.append(v)
         only = body.get("only") or []
         if only and "only" in opts:
@@ -374,7 +374,7 @@ class Jobs:
                 args += ["--checkmk", v]
                 title += f" – Checkmk {v}"
             if not v and not body.get("os") and not body.get("clear_repo"):
-                raise ValueError("Bitte Checkmk-Version und/oder OS-Pakete waehlen")
+                raise ValueError("Bitte Checkmk-Version und/oder OS-Pakete wählen")
         for key, flag in (("no_master", "--no-master"), ("dry_run", "--dry-run"), ("force", "--force"),
                           ("os", "--os"), ("clear_repo", "--clear-repo")):
             if body.get(key) and key in opts:
@@ -383,7 +383,7 @@ class Jobs:
             if body.get(key) and key in opts:
                 v = str(body[key])
                 if not _V_TOKEN.match(v):
-                    raise ValueError(f"Ungueltiger Wert fuer {key}")
+                    raise ValueError(f"Ungültiger Wert für {key}")
                 args += [flag, v]
         if len(args) > 1 and needs:
             title += " " + " ".join(args[1:1 + len(needs)])
@@ -398,7 +398,7 @@ class Jobs:
         with self.lock:
             job = self.get(jid)
             if not job or job["status"] != "running" or job is not self.current or not self.proc:
-                raise RuntimeError("Dieser Lauf laeuft nicht (mehr).")
+                raise RuntimeError("Dieser Lauf läuft nicht (mehr).")
             job["cancelled_by"] = user
             proc = self.proc
         threading.Thread(target=self._kill, args=(proc,), daemon=True).start()
@@ -423,9 +423,9 @@ class Jobs:
         title, args, cleanup = self._build(cfg, body)
         with self.lock:
             if self.running():
-                raise RuntimeError("Es laeuft bereits eine Aktion – bitte warten, bis sie fertig ist.")
+                raise RuntimeError("Es läuft bereits eine Aktion – bitte warten, bis sie fertig ist.")
             if JOB_TYPES[args[0]][3] and _ext_lock_held():
-                raise RuntimeError("Gerade laeuft ein Vorgang aus dem Zeitplan oder im Terminal.")
+                raise RuntimeError("Gerade läuft ein Vorgang aus dem Zeitplan oder im Terminal.")
             jid = f"{now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
             job = {"id": jid, "cmd": args[0], "title": title, "args": args[1:], "user": user,
                    "start": now().isoformat(timespec="seconds"), "end": None, "rc": None, "status": "running"}
@@ -434,7 +434,7 @@ class Jobs:
             self._persist()
         path = JOB_DIR / f"{jid}.log"
         env = dict(os.environ, UMC_FORCE_COLOR="1", PYTHONUNBUFFERED="1", COLUMNS="140", UMC_MANUAL="1",
-                   UMC_USER=f"{user} (Weboberflaeche)")
+                   UMC_USER=f"{user} (Weboberfläche)")
         env.pop("NO_COLOR", None)
 
         limit = JOB_TIMEOUT.get(args[0], JOB_TIMEOUT_DEFAULT) * 60
@@ -457,7 +457,7 @@ class Jobs:
                     self._kill(p)
                     rc, status = p.returncode, "timeout"
                     with open(path, "a", encoding="utf-8") as fh:
-                        fh.write(f"\nAbgebrochen: Zeitlimit von {limit // 60} Minuten ueberschritten.\n")
+                        fh.write(f"\nAbgebrochen: Zeitlimit von {limit // 60} Minuten überschritten.\n")
                 if job.get("cancelled_by"):
                     status = "cancelled"
                     with open(path, "a", encoding="utf-8") as fh:
@@ -496,7 +496,7 @@ def _repo(cfg):
 
 
 def _next_window(sched):
-    """Beginn des naechsten Wartungsfensters (oder des laufenden) als ISO-Zeit."""
+    """Beginn des nächsten Wartungsfensters (oder des laufenden) als ISO-Zeit."""
     try:
         days = parse_weekdays(sched["weekdays"])
         at = tznow(sched.get("timezone", "Europe/Berlin"))
@@ -563,8 +563,24 @@ def _system_view(cfg, t, role, inv, hosts, plan):
     }
 
 
+def _safe_todo(cfg):
+    try:
+        from .overview import todo
+        return todo(cfg)
+    except Exception as e:          # Anzeige darf nie an der Liste scheitern
+        return [{"level": "warn", "text": f"Liste nicht ermittelbar: {e}", "hint": "", "cli": "", "web": ""}]
+
+
+def _safe_next_run(cfg):
+    try:
+        from .overview import next_run_text
+        return next_run_text(cfg)
+    except Exception:
+        return ""
+
+
 def _releases_open():
-    """Anzahl Staende im Test-Repo, die auf einen Test oder eine Freigabe warten."""
+    """Anzahl Stände im Test-Repo, die auf einen Test oder eine Freigabe warten."""
     try:
         from .release import data
         d = data()
@@ -623,6 +639,7 @@ def overview(cfg):
         "external_run": _ext_lock_held(),
         "lab": bool(cfg.get("lab", {}).get("enabled")),
         "labs": [_system_view(cfg, dict(t, role="labor"), "labor", inv, hosts, plan) for t in cfg.get("lab_systems", [])],
+        "todo": _safe_todo(cfg), "next_run": _safe_next_run(cfg),
         "releases_open": _releases_open(),
         "timers": {"state": ts},
         "setup": onboarding.checklist(cfg, timer_state=ts or ""),
@@ -684,24 +701,11 @@ def repo_view(cfg, fresh=False, busy=False):
 
 
 def _snapshots_now(cfg, repo, busy):
-    """{profil: {'test': stand, 'freigabe': stand}} – live, waehrend eines Laufs aus dem gemerkten Stand."""
-    cached = load_state().get("repo_snapshots") or {}
-    res = {}
-    for pid, p in cfg["os_profiles"].items():
-        c = cached.get(pid) or {}
-        cur = {"test": c.get("test_current"), "freigabe": c.get("current")}
-        if not busy:
-            try:              # aptly nicht ansprechbar (z. B. gesperrt) -> gemerkter Stand
-                live = {"test": repo.current_snapshot(p, "test"), "freigabe": repo.current_snapshot(p, "freigabe")}
-                cur = {k: live[k] or cur[k] for k in cur}
-            except Exception:
-                pass
-        res[pid] = cur
-    return res
-
+    from .overview import snapshots_now
+    return snapshots_now(cfg, repo, busy)
 
 def releases_view(cfg, busy=False):
-    """Daten fuer die Seite 'Freigaben': Inhalt beider Repos, Status, Regeln, Labor, Exporte."""
+    """Daten für die Seite 'Freigaben': Inhalt beider Repos, Status, Regeln, Labor, Exporte."""
     from . import archive
     from .labtest import effective_mode, last_tests, next_step
     from .labtest import overview as lab_overview
@@ -755,8 +759,16 @@ def releases_view(cfg, busy=False):
                     "users": users, "policy": pol, "mode": pol["mode"] if pol["mode"] != "nach_test" or has_lab
                     else pol.get("ohne_labor", "manuell"), "entries": entries[:25]})
     from .osprofiles import OS_LATEST
+    from .overview import repo_listing
+    from .release import PRESETS, current_preset, rules_text
     n = cfg["notify"]
+    try:
+        listing = repo_listing(cfg, repo, cur)
+    except Exception as e:
+        listing = {"repo1": [], "repo2": [], "error": str(e)}
     return {
+        "listing": listing, "rules_text": rules_text(cfg), "preset": current_preset(cfg),
+        "presets": [{"key": k, "title": t, "desc": d} for k, (t, d, _) in PRESETS.items()],
         "edition": cfg["checkmk"]["edition"], "checkmk": cm, "os": os_, "busy": busy,
         "modes": MODES, "status": STATUS,
         "rules": {"release": cfg["release"], "retention": cfg["retention"], "labtest": cfg["labtest"],
@@ -771,8 +783,12 @@ def releases_view(cfg, busy=False):
 
 
 def apply_release_settings(cfg, data):
-    """Regeln, Aufbewahrung, Labortest und Meldungen aus der Weboberflaeche pruefen und uebernehmen."""
-    from .release import MODES
+    """Regeln, Aufbewahrung, Labortest und Meldungen aus der Weboberfläche prüfen und übernehmen."""
+    from .release import MODES, PRESETS, apply_preset
+    if data.get("preset"):
+        if data["preset"] not in PRESETS:
+            raise ValueError("Unbekannte Voreinstellung")
+        apply_preset(cfg, data["preset"])
 
     def num(v, lo, hi, what):
         try:
@@ -818,9 +834,9 @@ def apply_release_settings(cfg, data):
         if "checkmk_versions" in src:
             dst["checkmk_versions"] = num(src["checkmk_versions"], 1, 200, "Checkmk-Versionen")
         if "os_snapshots" in src:
-            dst["os_snapshots"] = num(src["os_snapshots"], 1, 500, "OS-Staende")
+            dst["os_snapshots"] = num(src["os_snapshots"], 1, 500, "OS-Stände")
         if "max_age_days" in src:
-            dst["max_age_days"] = num(src["max_age_days"], 0, 3650, "Hoechstalter")
+            dst["max_age_days"] = num(src["max_age_days"], 0, 3650, "Höchstalter")
     lt = data.get("labtest") or {}
     for k in ("auto", "checkmk", "os", "major", "reset", "web_check"):
         if k in lt:
@@ -871,10 +887,10 @@ def settings_view(cfg):
 # ================================================================ Einstellungen pruefen und speichern
 def _v_minpatch_dict(d):
     if not isinstance(d, dict):
-        return "Mindest-Patchstaende als Zuordnung Zweig -> Version"
+        return "Mindest-Patchstände als Zuordnung Zweig -> Version"
     for k, v in d.items():
         if not re.fullmatch(r"\d+\.\d+\.\d+", k) or not _V_VERSION.match(v):
-            return f"Ungueltig: {k}={v} (Beispiel 2.6.0=2.5.0p20)"
+            return f"Ungültig: {k}={v} (Beispiel 2.6.0=2.5.0p20)"
     return None
 
 
@@ -905,7 +921,7 @@ def apply_settings(cfg, section, data):
         cfg["ntp_server"] = v
         return []
     if section not in EDITABLE or not isinstance(data, dict):
-        raise ValueError("Dieser Bereich kann hier nicht geaendert werden")
+        raise ValueError("Dieser Bereich kann hier nicht geändert werden")
     target = cfg[section]
     defaults = config.DEFAULTS[section]
     changed = []
@@ -922,7 +938,7 @@ def apply_settings(cfg, section, data):
             except (TypeError, ValueError):
                 raise ValueError(f"{k}: Zahl erwartet")
             if v < 0 or v > 100000:
-                raise ValueError(f"{k}: Wert ausserhalb des erlaubten Bereichs")
+                raise ValueError(f"{k}: Wert außerhalb des erlaubten Bereichs")
         elif isinstance(ref, str):
             v = str(v).strip()
         if (section, k) in CHOICES and v not in CHOICES[(section, k)]:
@@ -1114,14 +1130,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n > MAX_BODY:
-            raise ValueError("Anfrage zu gross")
+            raise ValueError("Anfrage zu groß")
         raw = self.rfile.read(n) if n else b"{}"
         try:
             data = json.loads(raw or b"{}")
         except json.JSONDecodeError:
-            raise ValueError("Ungueltige Anfrage")
+            raise ValueError("Ungültige Anfrage")
         if not isinstance(data, dict):
-            raise ValueError("Ungueltige Anfrage")
+            raise ValueError("Ungültige Anfrage")
         return data
 
     def _ip(self):
@@ -1161,7 +1177,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if method != "GET":
                 tok = self.headers.get("X-CSRF-Token", "")
                 if not hmac.compare_digest(tok, sess["csrf"]):
-                    return self.error(403, "Sitzung ungueltig – Seite neu laden")
+                    return self.error(403, "Sitzung ungültig – Seite neu laden")
             self.user = sess["user"]
             for m, pat, fn in ROUTES:
                 if m == method:
@@ -1330,8 +1346,8 @@ def api_prepare(h, name, query):
     log = Log(echo=False)
     path = setup.prepare_script(cfg, t, log)
     if not path:
-        raise ValueError("Skript konnte nicht erzeugt werden – SSH-Schluessel und Repo-Signierschluessel pruefen "
-                         "(Terminal: Menue 9 -> System pruefen).")
+        raise ValueError("Skript konnte nicht erzeugt werden – SSH-Schlüssel und Repo-Signierschlüssel prüfen "
+                         "(Terminal: Menü 5 → 5 → 1 Prüfen).")
     h.text(path.read_text(), "text/x-shellscript; charset=utf-8",
            {"Content-Disposition": f'attachment; filename="{path.name}"'})
 
@@ -1361,8 +1377,8 @@ def api_settings_update(h, section, query):
         cfg = h.app.cfg()
         if section == "checkmk" and "edition" in d and d["edition"] != cfg["checkmk"]["edition"] \
                 and not d.get("confirm_edition"):
-            raise ValueError("Die Edition hier zu aendern stellt nur die Suche um. Fuer den Wechsel der Sites "
-                             "bitte 'Edition wechseln' unter Laeufe nutzen.")
+            raise ValueError("Die Edition hier zu ändern stellt nur die Suche um. Für den Wechsel der Sites "
+                             "bitte 'Edition wechseln' unter Läufe nutzen.")
         changed = apply_settings(cfg, section, d)
         config.save(cfg)
     msg = "Gespeichert."
@@ -1387,7 +1403,7 @@ def api_secret(h, kind, query):
         return h.error(404, "Unbekannt")
     v = str(d.get("value", "")).strip()
     if not v or "\n" in v or len(v) > 4000:
-        raise ValueError("Wert fehlt oder ist ungueltig")
+        raise ValueError("Wert fehlt oder ist ungültig")
     if kind == "download" and ":" not in v:
         raise ValueError("Format user:passwort")
     if kind == "teams" and not v.startswith("https://"):
@@ -1501,7 +1517,7 @@ def api_lab_delete(h, name, query):
 
 
 def api_upload(h, query):
-    """Datei (Checkmk-Paket oder Export-Archiv) in Bloecken auf die Platte schreiben – fuer Import-Laeufe."""
+    """Datei (Checkmk-Paket oder Export-Archiv) in Blöcken auf die Platte schreiben – für Import-Läufe."""
     cfg = h.app.cfg()
     name = unquote(h.headers.get("X-Filename", "")).strip().split("/")[-1].split("\\")[-1]
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,200}", name) or \
@@ -1512,7 +1528,7 @@ def api_upload(h, query):
     except ValueError:
         size = 0
     if size <= 0 or size > UPLOAD_MAX:
-        raise ValueError("Dateigroesse fehlt oder ist zu gross")
+        raise ValueError("Dateigröße fehlt oder ist zu groß")
     d = upload_dir(cfg)
     d.mkdir(parents=True, exist_ok=True)
     for old in d.iterdir():                     # Reste aelter als einen Tag entfernen
@@ -1532,7 +1548,7 @@ def api_upload(h, query):
             while left > 0:
                 chunk = h.rfile.read(min(1 << 20, left))
                 if not chunk:
-                    raise ValueError("Upload unvollstaendig")
+                    raise ValueError("Upload unvollständig")
                 f.write(chunk)
                 left -= len(chunk)
     except Exception:
@@ -1545,7 +1561,7 @@ def api_upload(h, query):
 def api_export_download(h, name, query):
     from . import archive
     if not archive.NAME_RE.match(name):
-        return h.error(400, "Ungueltiger Name")
+        return h.error(400, "Ungültiger Name")
     f = archive.export_dir(_repo(h.app.cfg())) / name
     if not f.is_file():
         return h.error(404, "Nicht gefunden")
@@ -1559,7 +1575,7 @@ def api_export_download(h, name, query):
 def api_export_delete(h, name, query):
     from . import archive
     if not archive.NAME_RE.match(name):
-        return h.error(400, "Ungueltiger Name")
+        return h.error(400, "Ungültiger Name")
     f = archive.export_dir(_repo(h.app.cfg())) / name
     if not f.is_file():
         return h.error(404, "Nicht gefunden")
@@ -1575,7 +1591,7 @@ def api_logs(h, query):
 
 def api_log(h, name, query):
     if not re.fullmatch(r"[A-Za-z0-9._-]+\.log", name):
-        return h.error(400, "Ungueltiger Name")
+        return h.error(400, "Ungültiger Name")
     f = LOG_DIR / name
     if not f.is_file():
         return h.error(404, "Nicht gefunden")
@@ -1673,7 +1689,7 @@ def url_of(cfg):
 def serve(cfg):
     w = cfg["web"]
     if not _load_users():
-        print(red("Noch kein Benutzer angelegt – zuerst 'updatemanager-checkmk web passwd' ausfuehren."))
+        print(red("Noch kein Benutzer angelegt – zuerst 'updatemanager-checkmk web passwd' ausführen."))
         return 2
     Handler.app = App()
     Handler.secure = bool(w.get("tls"))
@@ -1683,7 +1699,7 @@ def serve(cfg):
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(expand(w["cert"]), expand(w["key"]))
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
-    print(f"updatemanager-checkmk {VERSION} – Weboberflaeche auf {url_of(cfg)}", flush=True)
+    print(f"updatemanager-checkmk {VERSION} – Weboberfläche auf {url_of(cfg)}", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -1695,7 +1711,7 @@ def serve(cfg):
 def unit_text(cfg):
     user = getpass.getuser()
     return f"""[Unit]
-Description=updatemanager-checkmk Weboberflaeche
+Description=updatemanager-checkmk Weboberfläche
 After=network-online.target
 Wants=network-online.target
 
@@ -1714,20 +1730,20 @@ WantedBy=multi-user.target
 
 def _ask_password(user):
     while True:
-        pw = getpass.getpass(f"Neues Passwort fuer {user}: ")
+        pw = getpass.getpass(f"Neues Passwort für {user}: ")
         err = _pw_problem(pw)
         if err:
             print(red(f"  {err}"))
             continue
         if getpass.getpass("Wiederholen: ") != pw:
-            print(red("  Stimmt nicht ueberein"))
+            print(red("  Stimmt nicht überein"))
             continue
         return pw
 
 
 def web_on(cfg):
     if not _load_users():
-        print("Fuer die Weboberflaeche wird ein Benutzer gebraucht.")
+        print("Für die Weboberfläche wird ein Benutzer gebraucht.")
         user = input(f"Benutzername [{getpass.getuser()}]: ").strip() or getpass.getuser()
         if v_name(user):
             print(red(v_name(user)))
@@ -1735,8 +1751,8 @@ def web_on(cfg):
         set_password(user, _ask_password(user))
     w = cfg["web"]
     if not _is_loopback(w["listen"]) and not w.get("tls"):
-        print(yellow("Achtung: Die Oberflaeche ist im Netz erreichbar, aber ohne HTTPS. Passwoerter gingen im "
-                     "Klartext ueber das Netz. Empfehlung: 'updatemanager-checkmk web tls'."))
+        print(yellow("Achtung: Die Oberfläche ist im Netz erreichbar, aber ohne HTTPS. Passwörter gingen im "
+                     "Klartext über das Netz. Empfehlung: 'updatemanager-checkmk web tls'."))
     if sudo_write(f"/etc/systemd/system/{UNIT}", unit_text(cfg)):
         print(red("Dienst konnte nicht eingerichtet werden (sudo)."))
         return 1
@@ -1744,7 +1760,7 @@ def web_on(cfg):
     rc = run(["sudo", "systemctl", "enable", "--now", UNIT], interactive=True)[0]
     if rc == 0:
         run(["sudo", "systemctl", "restart", UNIT], interactive=True)
-        print(green(f"Weboberflaeche eingeschaltet: {url_of(cfg)}"))
+        print(green(f"Weboberfläche eingeschaltet: {url_of(cfg)}"))
         _access_hint(cfg)
     return rc
 
@@ -1752,7 +1768,7 @@ def web_on(cfg):
 def _access_hint(cfg):
     w = cfg["web"]
     if _is_loopback(w["listen"]):
-        print("Sie lauscht nur auf diesem Server. Vom Arbeitsplatz aus per SSH-Tunnel oeffnen:")
+        print("Sie lauscht nur auf diesem Server. Vom Arbeitsplatz aus per SSH-Tunnel öffnen:")
         print(f"  ssh -L {w['port']}:127.0.0.1:{w['port']} {getpass.getuser()}@{socket.gethostname()}")
         print(f"  dann im Browser: http://localhost:{w['port']}/")
         print("Im Netz freigeben: Einstellung web.listen auf 0.0.0.0 (Terminal: web listen 0.0.0.0) und HTTPS mit 'web tls'.")
@@ -1760,16 +1776,16 @@ def _access_hint(cfg):
 
 def web_off():
     run(["sudo", "systemctl", "disable", "--now", UNIT], interactive=True)
-    print(green("Weboberflaeche ausgeschaltet."))
+    print(green("Weboberfläche ausgeschaltet."))
     return 0
 
 
 def web_status(cfg):
     active = _timer_active(UNIT)
-    print(f"Weboberflaeche: {green('eingeschaltet') if active else yellow('ausgeschaltet')}")
+    print(f"Weboberfläche: {green('eingeschaltet') if active else yellow('ausgeschaltet')}")
     print(f"Adresse:        {url_of(cfg)}{'' if cfg['web'].get('tls') else '  (ohne HTTPS)'}")
     users = _load_users()
-    print(f"Benutzer:       {', '.join(sorted(users)) or red('keiner – web passwd ausfuehren')}")
+    print(f"Benutzer:       {', '.join(sorted(users)) or red('keiner – web passwd ausführen')}")
     if active:
         _access_hint(cfg)
     return 0
@@ -1785,7 +1801,7 @@ def web_tls(cfg):
                 sans.append(f"IP:{ip}")
     except OSError:
         pass
-    extra = input("Weitere Namen/IP-Adressen fuer das Zertifikat (Komma, leer = keine): ").strip()
+    extra = input("Weitere Namen/IP-Adressen für das Zertifikat (Komma, leer = keine): ").strip()
     for x in [x.strip() for x in extra.split(",") if x.strip()]:
         try:
             ipaddress.ip_address(x)
@@ -1832,7 +1848,7 @@ def cli(cfg, args):
             print(red(v_name(user)))
             return 2
         set_password(user, _ask_password(user))
-        print(green(f"Passwort fuer {user} gespeichert."))
+        print(green(f"Passwort für {user} gespeichert."))
         return 0
     if sub == "deluser" and len(args) > 1:
         users = _load_users()

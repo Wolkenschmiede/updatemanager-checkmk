@@ -1,4 +1,4 @@
-"""Tests Etappe 3: Labor-Systeme, Labortest, Meldungen (neue Staende, Erinnerung, OS-Major), Local Check."""
+"""Tests Etappe 3: Labor-Systeme, Labortest, Meldungen (neue Stände, Erinnerung, OS-Major), Local Check."""
 import datetime as dt
 import io
 import unittest
@@ -99,6 +99,14 @@ class FakeRepo:
 
     def repo_versions(self, p, kind=PROD):
         return ["2.5.0p1", "2.5.0p2", "2.5.0p3"]
+
+    def available_versions(self, p, kind=PROD):
+        return ["2.5.0p1", "2.5.0p2", "2.5.0p3"]
+
+    def publish_empty(self, p, kind=TEST):
+        self.published.append(("leer", kind))
+        self.cur[kind] = None
+        return True
 
     def current_snapshot(self, p, kind=PROD):
         return self.cur.get(kind)
@@ -254,7 +262,7 @@ class CheckmkLabTest(unittest.TestCase):
         self.assertTrue(e["test"]["ok"])
         self.assertEqual(e["test"]["by"], "labortest")
         self.assertEqual(e["test"]["systems"][0]["name"], "labor1")
-        self.assertIn("Weboberflaeche antwortet", e["test"]["comment"])
+        self.assertIn("Weboberfläche antwortet", e["test"]["comment"])
         self.assertIn(("update", "labor1", "2.5.0p2"), upd.calls)
         self.assertTrue(any("omd backup -N labor" in r and "/basis/labor_2.5.0p1_" in r for r in upd.remote.runs))
         self.assertEqual([h["event"] for h in e["history"]][-2:], ["im_test", "test_ok"])
@@ -268,7 +276,7 @@ class CheckmkLabTest(unittest.TestCase):
         add_cmk("2.5.0p3")
         with mock.patch.object(Lab, "checkmk_back", back):
             self.assertTrue(LabTest(upd).checkmk("2.5.0p3"))
-        self.assertIn("auf 2.5.0p1 zurueckgesetzt", entry("2.5.0p3")["test"]["comment"])
+        self.assertIn("auf 2.5.0p1 zurückgesetzt", entry("2.5.0p3")["test"]["comment"])
         self.assertEqual(upd.ver["labor1"], "2.5.0p3")
 
     def test_without_reset_lab_on_same_version_is_not_testable(self):
@@ -276,7 +284,7 @@ class CheckmkLabTest(unittest.TestCase):
         self.assertIsNone(LabTest(upd).checkmk("2.5.0p2", reset=False))
         e = entry("2.5.0p2")
         self.assertEqual(e["status"], "neu")
-        self.assertIn("Ruecksetzen ist ausgeschaltet", e["abort"]["reason"])
+        self.assertIn("Rücksetzen ist ausgeschaltet", e["abort"]["reason"])
         self.assertFalse(upd.calls)
 
     def test_older_lab_is_brought_to_production_first(self):
@@ -295,7 +303,7 @@ class CheckmkLabTest(unittest.TestCase):
         upd2 = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
         upd2.remote.web = "000"
         self.assertFalse(LabTest(upd2).checkmk("2.5.0p2"))
-        self.assertIn("Weboberflaeche antwortet nicht", entry("2.5.0p2")["test"]["comment"])
+        self.assertIn("Weboberfläche antwortet nicht", entry("2.5.0p2")["test"]["comment"])
         upd3 = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
         upd3.remote.omd_rc = 1
         self.assertFalse(LabTest(upd3).checkmk("2.5.0p2"))
@@ -325,7 +333,7 @@ class CheckmkLabTest(unittest.TestCase):
         title, level, lines = sent[0][0], sent[0][1], sent[0][2]
         self.assertEqual(title, "Labortest bestanden: Checkmk 2.5.0p2")
         self.assertEqual(level, "ok")
-        self.assertTrue(any("Automatische Freigabe ab" in x for x in lines))
+        self.assertTrue(any("automatisch freigegeben" in x for x in lines))
 
     def test_candidates_newest_per_branch_major_switch_and_os(self):
         add_cmk("2.5.0p3")
@@ -377,7 +385,7 @@ class CheckmkLabTest(unittest.TestCase):
         e = dict(entry("2.5.0p2"))
         self.assertEqual(effective_mode(cfg, "checkmk", e, has_lab=False), "ungetestet")
         self.assertEqual(effective_mode(cfg, "checkmk", dict(e, major=True)), "manuell")
-        self.assertIn("release checkmk 2.5.0p2", next_step(cfg, "checkmk", dict(e, major=True)))
+        self.assertIn("Wartet auf deine Freigabe", next_step(cfg, "checkmk", dict(e, major=True)))
         self.assertIn("nicht automatisch", next_step(cfg, "checkmk", dict(e, status="test_fehler")))
 
 

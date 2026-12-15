@@ -56,14 +56,15 @@ updatemanager-checkmk macht daraus einen automatischen, nachvollziehbaren Ablauf
 - 📦 **Eigenes Repository je OS** – Ubuntu, Debian, RHEL/Rocky/Alma/Oracle/CentOS Stream, SLES/openSUSE.
   Datierte Snapshots als Rückfallebene, GPG-signiert, ausgeliefert per nginx.
 - 🚀 **Checkmk-Patch- und Major-Updates** – Neue Releases werden täglich erkannt, anhand der GPG-Signatur von Checkmk geprüft und ins Repo geladen.
-- 🧪 **Test- und Freigabe-Repo** – Neue Pakete landen im Test-Repo; zu den Kunden kommt nur Freigegebenes (manuell oder automatisch nach Labortest bzw. Wartezeit), signiert mit eigenem Freigabe-Schlüssel.
+- 🧪 **Repo 1 (Test) und Repo 2 (Freigabe)** – Neue Pakete landen in Repo 1; zu den Kunden kommt nur, was in Repo 2 liegt (freigegeben von Hand oder automatisch nach Labortest bzw. Wartezeit), signiert mit eigenem Freigabe-Schlüssel. Was freigegeben ist, verschwindet aus Repo 1.
 - 📦 **Export und Import** – Repos als tar/tar.gz mit signiertem Manifest sichern oder auf einen anderen Update-Server übertragen; beim Import wird jede Signatur erneut geprüft.
 - 🔏 **Nur signierte Pakete** – Checkmk-Pakete und rpm-Spiegel werden gegen die Herstellersignatur geprüft (Quarantäne, nicht abschaltbar), abgelehnte Dateien sofort gemeldet.
   Major-Schritte nur mit Regelprüfung (eine Version pro Schritt, vorher neuester Patch, Paket für jedes OS vorhanden, passende Edition).
 - ⚡ **Parallel** – Alle Kunden werden gleichzeitig aktualisiert (einstellbar), der Master als Letztes.
 - 🛟 **Sicher** – Vorprüfung (SSH, sudo, Tunnel, Uhrzeit, Site), `omd update` ohne `-f`, Backup und automatischer Rollback.
 - 🗓️ **Zeitplan** – Repo-Sync täglich, Wartungsfenster frei wählbar. Änderungen gelten sofort, ohne sudo.
-- 🖥️ **Weboberfläche** – optional, zum Ein- und Ausschalten: Übersicht, Freigaben (beide Repos, Freigeben per Klick, Upload, Export), Repository, Läufe live, Zeitplan, Einstellungen, Hilfe.
+- 🖥️ **Weboberfläche** – optional, zum Ein- und Ausschalten: Übersicht mit „Wartet auf dich“, Freigaben (beide Repos untereinander, Freigeben per Klick, Labor, Upload, Export, Regeln), Systeme, Läufe live, Zeitplan, Einstellungen, Hilfe.
+- 🧭 **Leicht zu bedienen** – Terminal-Menü nach Aufgaben geordnet, oben immer „Wartet auf dich“ mit dem Menü, in dem es weitergeht; Voreinstellungen für die Freigabe-Regeln; `?` erklärt jedes Menü.
 - 🔔 **Benachrichtigungen** – Microsoft-Teams-Karte nach jedem Lauf (mit Paketliste), sofort bei neuen Ständen, Labortest-Ergebnissen, wartenden Freigaben und neuen OS-Major-Versionen; Status als Checkmk-Services.
 - 🧹 **Aufräumen** – nicht mehr benötigte Checkmk-Pakete im Repo und auf den Systemen (`omd cleanup`) werden entfernt.
 - 🔬 **Labortest** – Neue Stände werden nach dem Sync automatisch auf Labor-Systemen eingespielt und geprüft
@@ -120,7 +121,7 @@ Hell und dunkel, mit eigenen Benutzern.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/screen-repo-dark.png" alt="Repository-Ansicht"><br><sub><b>Repository</b> – Checkmk-Pakete je Betriebssystem, automatische Bereinigung</sub></td>
+    <td width="50%"><img src="docs/img/screen-repo-dark.png" alt="Repository-Ansicht"><br><sub><b>Repository &amp; Spiegel</b> – Checkmk-Pakete je Betriebssystem, automatische Bereinigung</sub></td>
     <td width="50%"><img src="docs/img/screen-lauf-live-dark.png" alt="Lauf mit Live-Ausgabe"><br><sub><b>Läufe live</b> – Ausgabe in Echtzeit, Abbrechen jederzeit möglich</sub></td>
   </tr>
   <tr>
@@ -175,8 +176,11 @@ und per `updatemanager-checkmk checklist`.
 
 | Aufgabe | Menü |
 |---|---|
+| Was wartet auf mich? | Hauptmenü oben · `updatemanager-checkmk todo` |
+| Freigeben, Labortest, Regeln | `f` |
 | Neuen Kunden anbinden (anlegen, vorbereiten, testen) | `2 → n` |
-| Master ändern | `3 → 1` |
+| Labor-System anlegen | `2 → l` |
+| Master ändern | `2 → Master → 1` |
 | Was fehlt noch? | `e` |
 
 Alle Befehle: `updatemanager-checkmk -h` · Handbuch: `updatemanager-checkmk --help` bzw. [docs/HILFE.md](docs/HILFE.md).

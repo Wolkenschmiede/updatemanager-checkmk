@@ -19,4 +19,4 @@ def banner():
     for i, line in enumerate(_BOTTOM):
         left = _LEFT[i] if i < len(_LEFT) else ""
         print(dim(left.ljust(27)) + bold(green(line)))
-    print(dim(f"  Offline-Updates fuer Checkmk-Satelliten  ·  OS + Checkmk  ·  v{VERSION}"))
+    print(dim(f"  Offline-Updates für Checkmk-Satelliten  ·  OS + Checkmk  ·  v{VERSION}"))

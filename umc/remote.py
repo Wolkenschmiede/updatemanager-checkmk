@@ -20,17 +20,17 @@ class Remote:
         if jump:
             a += ["-J", jump]
         if tunnel:
-            # Satellit:127.0.0.1:<tunnel_port>  ->  Update-Server:<listen_host>:<listen_port>
-            # Kanal 'Freigabe' -> Freigabe-Repo (listen_port), Kanal 'Sofort' und Labor -> Test-Repo (test_listen_port)
-            port = r.get("test_listen_port", 8081) if repo_kind(t) == "test" else r["listen_port"]
-            host = "127.0.0.1" if repo_kind(t) == "test" else r["listen_host"]
+            # Satellit:127.0.0.1:<tunnel_port>       ->  Repo 2 (Freigabe) – alle Systeme
+            # Satellit:127.0.0.1:<test_tunnel_port>  ->  Repo 1 (Test)     – nur Labor und Kanal Sofort
             a += ["-o", "ExitOnForwardFailure=yes",
-                  "-R", f"{r['tunnel_port']}:{host}:{port}"]
+                  "-R", f"{r['tunnel_port']}:{r['listen_host']}:{r['listen_port']}"]
+            if repo_kind(t) == "test":
+                a += ["-R", f"{r.get('test_tunnel_port', 3143)}:127.0.0.1:{r.get('test_listen_port', 8081)}"]
         a.append(f"{s['user']}@{t['host']}")
         return a
 
     def run(self, t, cmd, *, tunnel=False, mutating=True, quiet=False, timeout=None):
-        """Befehl auf dem Zielsystem ausfuehren (Ausgabe wird mitprotokolliert)."""
+        """Befehl auf dem Zielsystem ausführen (Ausgabe wird mitprotokolliert)."""
         if self.dry and mutating:
             self.log.info(dim(f"[DRY-RUN] {t['name']}{' (Tunnel)' if tunnel else ''}: {cmd}"))
             return 0, ""
@@ -38,7 +38,7 @@ class Remote:
                    prefix=f"  [{t['name']}] ", timeout=timeout)
 
     def out(self, t, cmd, tunnel=False, timeout=60):
-        """Nur lesender Befehl, Ausgabe wird zurueckgegeben (auch im Dry-Run ausgefuehrt)."""
+        """Nur lesender Befehl, Ausgabe wird zurückgegeben (auch im Dry-Run ausgeführt)."""
         rc, o = self.run(t, cmd, tunnel=tunnel, mutating=False, quiet=True, timeout=timeout)
         return rc, o.strip()
 

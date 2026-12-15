@@ -1,4 +1,4 @@
-"""Konfiguration (conf/config.json): Standardwerte, Laden, Speichern, Pruefregeln."""
+"""Konfiguration (conf/config.json): Standardwerte, Laden, Speichern, Prüfregeln."""
 import copy
 import json
 import os
@@ -58,7 +58,8 @@ DEFAULTS = {
         "test_listen_port": 8081,        # Test-Repo aus Sicht des Update-Servers (nur lokal, fuer den Tunnel)
         "listen_host": "127.0.0.1",      # Repo aus Sicht des Update-Servers
         "listen_port": 80,
-        "tunnel_port": 3142,             # Port auf den Satelliten
+        "tunnel_port": 3142,             # Port auf den Satelliten: Repo 2 (Freigabe)
+        "test_tunnel_port": 3143,        # Port auf Labor-Systemen und im Kanal Sofort: Repo 1 (Test)
         "full_verify_days": 7,           # rpm-Spiegel: alle Pakete spaetestens nach so vielen Tagen erneut pruefen
         "sync_retries": 3,
         "sync_retry_wait_s": 120,
@@ -182,7 +183,7 @@ def load():
 
 
 def migrate(cfg):
-    """Aeltere Konfigurationen (nur Ubuntu, Version 0.1) in OS-Profile umwandeln."""
+    """Ältere Konfigurationen (nur Ubuntu, Version 0.1) in OS-Profile umwandeln."""
     cfg["checkmk"].pop("require_hash", None)      # bis 0.4.5: durch die Signaturpruefung ersetzt
     cfg["checkmk"].pop("verify_signature", None)  # ab 0.4.6: Signaturpruefung ist Pflicht
     keep = cfg["repo"].pop("keep_snapshots", None)  # ab 0.4.7: Aufbewahrung je Repo (retention)
@@ -252,7 +253,7 @@ def master_target(cfg):
 
 
 # ---------------------------------------------------------------- Kanaele (Test- und Freigabe-Repo)
-CHANNELS = {"freigabe": "Freigegeben (Repo 2)", "sofort": "Sofort, ungetestet (Repo 1)"}
+CHANNELS = {"freigabe": "nur Freigegebenes (Repo 2)", "sofort": "auch Ungetestetes (Repo 2 + Repo 1)"}
 
 
 def channel_of(t):
@@ -263,12 +264,12 @@ def channel_of(t):
 
 
 def repo_kind(t):
-    """Aus welchem Repo ein System seine Pakete bekommt: 'freigabe' oder 'test'."""
+    """'freigabe' = nur Repo 2; 'test' = Repo 2 und zusätzlich Repo 1 (Labor, Kanal Sofort)."""
     return "test" if channel_of(t) in ("sofort", "labor") else "freigabe"
 
 
 def release_policy(cfg, stream):
-    """Freigabe-Regel fuer 'checkmk' oder ein OS-Profil: {'mode', 'wait_days', 'ohne_labor'}."""
+    """Freigabe-Regel für 'checkmk' oder ein OS-Profil: {'mode', 'wait_days', 'ohne_labor'}."""
     r = cfg["release"]
     if stream == "checkmk":
         return dict(r["checkmk"])
@@ -299,7 +300,7 @@ def v_site_opt(s):
 
 
 def v_host(s):
-    return None if re.fullmatch(r"[A-Za-z0-9_.:\-\[\]]+", s) else "Ungueltige Adresse"
+    return None if re.fullmatch(r"[A-Za-z0-9_.:\-\[\]]+", s) else "Ungültige Adresse"
 
 
 def v_time(s):

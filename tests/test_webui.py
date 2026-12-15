@@ -1,4 +1,4 @@
-"""Tests Etappe 4: Weboberflaeche – Freigabe-Laeufe, Regeln, Labor-Systeme, Upload und Export-Download."""
+"""Tests Etappe 4: Weboberfläche – Freigabe-Läufe, Regeln, Labor-Systeme, Upload und Export-Download."""
 import http.client
 import json
 import shutil
@@ -130,7 +130,7 @@ class ViewTest(unittest.TestCase):
         self.assertEqual([e["version"] for e in v["checkmk"]], ["2.5.0p2", "2.5.0p1"])
         e = v["checkmk"][0]
         self.assertEqual(e["gets"], ["kunde_a", "zentrale"])
-        self.assertIn("release checkmk 2.5.0p2", e["next"])
+        self.assertIn("Wartet auf deine Freigabe", e["next"])
         self.assertEqual(v["os"][0]["entries"][0]["label"], "02.12.2026 05:00")
         self.assertTrue(v["os"][0]["lab"])
         self.assertEqual(v["labs"][0]["name"], "labor1")
@@ -139,7 +139,7 @@ class ViewTest(unittest.TestCase):
 
 
 class HttpTest(unittest.TestCase):
-    """Echter Server: Upload in Bloecken, Export herunterladen und loeschen, Labor-System anlegen."""
+    """Echter Server: Upload in Blöcken, Export herunterladen und löschen, Labor-System anlegen."""
 
     @classmethod
     def setUpClass(cls):

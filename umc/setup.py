@@ -32,20 +32,20 @@ def store_secret(path, label):
     finally:
         os.umask(old)
     os.chmod(p, 0o600)
-    print(green(f"  gespeichert in {p} (nur fuer {getpass.getuser()} lesbar)"))
+    print(green(f"  gespeichert in {p} (nur für {getpass.getuser()} lesbar)"))
 
 
 def ensure_ssh_key(cfg, ask_first=True):
     key = Path(expand(cfg["ssh"]["key"]))
     if key.exists():
         return True
-    if ask_first and not ask_yes(f"SSH-Schluessel {key} existiert nicht. Jetzt erzeugen?", True):
+    if ask_first and not ask_yes(f"SSH-Schlüssel {key} existiert nicht. Jetzt erzeugen?", True):
         return False
     key.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     rc = subprocess.call(["ssh-keygen", "-q", "-t", "ed25519", "-N", "",
                           "-C", f"updatemanager-checkmk@{socket.gethostname()}", "-f", str(key)])
     if rc == 0:
-        print(green(f"  Schluessel erzeugt: {key}"))
+        print(green(f"  Schlüssel erzeugt: {key}"))
     return rc == 0
 
 
@@ -74,13 +74,13 @@ def gpg_setup(cfg, log):
     keys = gpg_secret_keys()
     cur = cfg["repo"].get("gpg_key")
     if cur and any(k["fpr"] == cur for k in keys):
-        log.ok("Signierschluessel fuer das Repo vorhanden")
+        log.ok("Signierschlüssel für das Repo vorhanden")
         return True
     if keys:
-        print("Vorhandene GPG-Schluessel auf diesem Server:")
+        print("Vorhandene GPG-Schlüssel auf diesem Server:")
         for i, k in enumerate(keys, 1):
             print(f"  {i}) {k['uid']}  ({k['fpr'][-16:]})")
-        v = ask("Nummer als Repo-Signierschluessel verwenden oder 'n' fuer einen neuen", "1",
+        v = ask("Nummer als Repo-Signierschlüssel verwenden oder 'n' für einen neuen", "1",
                 validate=lambda s: None if s == "n" or (s.isdigit() and 1 <= int(s) <= len(keys)) else "Nummer oder n")
         if v != "n":
             cfg["repo"]["gpg_key"] = keys[int(v) - 1]["fpr"]
@@ -88,9 +88,9 @@ def gpg_setup(cfg, log):
             return True
     from . import keys as _keys
     if not _keys.create(cfg, _keys.PROD, log):
-        log.err("GPG-Schluessel konnte nicht erzeugt werden")
+        log.err("GPG-Schlüssel konnte nicht erzeugt werden")
         return False
-    log.ok("Neuer Signierschluessel (mit Passphrase im Secrets-Verzeichnis) erzeugt. "
+    log.ok("Neuer Signierschlüssel (mit Passphrase im Secrets-Verzeichnis) erzeugt. "
            "Satelliten brauchen danach das neue Vorbereitungs-Skript.")
     return True
 
@@ -105,7 +105,7 @@ def edit_master(cfg, log=None):
     m["site"] = ask("Checkmk-Site-Name auf dem Master", m.get("site") or None, validate=v_site)
     m["ssh_port"] = ask_int("SSH-Port", m.get("ssh_port") or 22, 1, 65535)
     m["jumphost"] = ask("Jumphost (leer = direkte Verbindung)", m.get("jumphost", ""), required=False)
-    m["checkmk_host"] = ask("Hostname des Masters IN Checkmk (fuer Downtime, leer = keine)",
+    m["checkmk_host"] = ask("Hostname des Masters IN Checkmk (für Downtime, leer = keine)",
                             m.get("checkmk_host", ""), required=False)
     old_ch = m.get("channel", "freigabe")
     m["channel"] = ask_choice("Update-Kanal des Masters", [
@@ -113,14 +113,14 @@ def edit_master(cfg, log=None):
         ("sofort", "Sofort – ungetestet aus dem Test-Repo (Checkmk trotzdem nie neuer als die Remote Sites)")],
         old_ch)
     if m["channel"] != old_ch:
-        print(yellow("  Kanal geaendert – die Vorbereitung des Masters muss erneut laufen (Menue 3 -> 4)."))
+        print(yellow("  Kanal geändert – die Vorbereitung des Masters muss erneut laufen (Menü 2 -> Master -> 4)."))
     api_default = m.get("api_url") if m.get("api_url") and m.get("api_url") != old_default \
         else api_url_default(m["host"], m["site"])
     m["api_url"] = ask("REST-API-URL des Masters", api_default)
     if m["api_url"].startswith("https"):
-        m["api_verify_tls"] = ask_yes("TLS-Zertifikat pruefen?", m.get("api_verify_tls", True))
+        m["api_verify_tls"] = ask_yes("TLS-Zertifikat prüfen?", m.get("api_verify_tls", True))
     m["api_user"] = ask("Automation-User im Master", m.get("api_user") or "svc-update", validate=v_name)
-    m["api_secret_file"] = ask("Datei fuer das Automation-Secret", m.get("api_secret_file"))
+    m["api_secret_file"] = ask("Datei für das Automation-Secret", m.get("api_secret_file"))
     if not Path(expand(m["api_secret_file"])).exists() or ask_yes("Secret neu eingeben?", False):
         store_secret(m["api_secret_file"], "Automation-Secret (Eingabe unsichtbar)")
     return test_api(cfg)
@@ -133,10 +133,10 @@ def test_api(cfg):
     update_state(lambda s: s.update({"api_check": {"time": now().isoformat(timespec="seconds"),
                                                    "ok": bool(v), "msg": v or str(err)}}))
     if v:
-        print(green(f"  REST-API erreichbar – Master laeuft mit Checkmk {v}"))
+        print(green(f"  REST-API erreichbar – Master läuft mit Checkmk {v}"))
     else:
         print(red(f"  REST-API nicht erreichbar: {err}"))
-        print(dim("  Pruefen: URL, Automation-User/Secret im Master, Activate changes."))
+        print(dim("  Prüfen: URL, Automation-User/Secret im Master, Activate changes."))
     return v
 
 
@@ -150,7 +150,7 @@ def edit_customer(cfg, c=None):
     site_default = c["site"] if not new else re.sub(r"[^a-z0-9_]", "_", c["name"].lower())[:16]
     c["site"] = ask("Checkmk-Remote-Site auf der VM (leer = nur OS-Updates)", site_default,
                     required=False, validate=v_site_opt)
-    c["checkmk_host"] = ask("Hostname der VM IN Checkmk (fuer Downtime, leer = keine)",
+    c["checkmk_host"] = ask("Hostname der VM IN Checkmk (für Downtime, leer = keine)",
                             c["checkmk_host"], required=False)
     c["ssh_port"] = ask_int("SSH-Port", c["ssh_port"] or 22, 1, 65535)
     c["jumphost"] = ask("Jumphost (leer = Standard aus SSH-Einstellungen)", c["jumphost"], required=False)
@@ -159,8 +159,8 @@ def edit_customer(cfg, c=None):
         ("freigabe", "Freigegeben – nur getestete/freigegebene Pakete aus dem Freigabe-Repo (empfohlen)"),
         ("sofort", "Sofort – neue Pakete ungetestet direkt aus dem Test-Repo")], old_ch)
     if not new and c["channel"] != old_ch:
-        print(yellow("  Kanal geaendert – die Vorbereitung muss erneut laufen (andere Schluessel). "
-                     "Menue Kunden -> Vorbereiten."))
+        print(yellow("  Kanal geändert – die Vorbereitung muss erneut laufen (andere Schlüssel). "
+                     "Menü 2 -> Kunde -> 4."))
     c["notes"] = ask("Notiz (optional)", c.get("notes", ""), required=False)
     if new:
         c["enabled"] = True
@@ -180,14 +180,14 @@ def edit_lab(cfg, t=None):
                     validate=v_site_opt)
     t["ssh_port"] = ask_int("SSH-Port", t["ssh_port"] or 22, 1, 65535)
     t["jumphost"] = ask("Jumphost (leer = Standard aus SSH-Einstellungen)", t["jumphost"], required=False)
-    t["checkmk_host"] = ask("Hostname der VM IN Checkmk (fuer Downtime, leer = keine)", t["checkmk_host"],
+    t["checkmk_host"] = ask("Hostname der VM IN Checkmk (für Downtime, leer = keine)", t["checkmk_host"],
                             required=False)
     old_url, t["api_url"] = t.get("api_url") or "", ""
-    if t["site"] and ask_yes("Nach dem Test zusaetzlich die REST-API der Labor-Site pruefen (Version)?",
+    if t["site"] and ask_yes("Nach dem Test zusätzlich die REST-API der Labor-Site prüfen (Version)?",
                              bool(old_url)):
         t["api_url"] = ask("REST-API-Adresse", old_url or api_url_default(t["host"], t["site"]))
         t["api_user"] = ask("API-Benutzer (Automationsbenutzer)", t.get("api_user") or "automation")
-        t["api_verify_tls"] = ask_yes("TLS-Zertifikat pruefen?", t.get("api_verify_tls", True)) \
+        t["api_verify_tls"] = ask_yes("TLS-Zertifikat prüfen?", t.get("api_verify_tls", True)) \
             if t["api_url"].startswith("https") else True
         t["api_secret_file"] = t.get("api_secret_file") or str(SECRETS_DIR / f"labor-{t['name']}-secret")
         if not Path(expand(t["api_secret_file"])).exists() or ask_yes("Secret neu eingeben?", False):
@@ -209,25 +209,25 @@ def edit_schedule(cfg):
     s["end"] = norm_time(ask("Ende (HH:MM)", s["end"], validate=lambda x: v_time(x) or (
         None if norm_time(x) > s["start"] else "Ende muss nach dem Beginn liegen")))
     s["timezone"] = ask("Zeitzone", s["timezone"])
-    s["repo_sync"] = norm_time(ask("Taegliche Repo-Aktualisierung (Ubuntu + Checkmk) um (HH:MM)",
+    s["repo_sync"] = norm_time(ask("Tägliche Repo-Aktualisierung (Ubuntu + Checkmk) um (HH:MM)",
                                    s["repo_sync"], validate=v_time))
-    s["os_update"] = ask_yes("OS-Updates im Wartungsfenster ausfuehren?", s["os_update"])
+    s["os_update"] = ask_yes("OS-Updates im Wartungsfenster ausführen?", s["os_update"])
     if s["os_update"]:
         s["include_master_os"] = ask_yes("Auch den Master per OS-Update aktualisieren (als Letztes)?",
                                          s["include_master_os"])
-    s["checkmk_update"] = ask_yes("Checkmk-Patch-Updates im Wartungsfenster ausfuehren?", s["checkmk_update"])
+    s["checkmk_update"] = ask_yes("Checkmk-Patch-Updates im Wartungsfenster ausführen?", s["checkmk_update"])
     u["batch_size"] = ask_int("Wie viele Kunden gleichzeitig aktualisieren (OS und Checkmk; 0 = alle, Master immer zuletzt)?",
                               u.get("batch_size", 0), 0, 500)
-    s["min_minutes_left"] = ask_int("Keinen neuen Host mehr beginnen, wenn weniger als X Minuten uebrig",
+    s["min_minutes_left"] = ask_int("Keinen neuen Host mehr beginnen, wenn weniger als X Minuten übrig",
                                     s["min_minutes_left"], 0, 600)
-    u["downtime_min"] = ask_int("Downtime pro Host waehrend des Updates (Minuten)", u["downtime_min"], 5, 600)
+    u["downtime_min"] = ask_int("Downtime pro Host während des Updates (Minuten)", u["downtime_min"], 5, 600)
     u["reboot_timeout_min"] = ask_int("Max. Wartezeit auf Neustart (Minuten)", u["reboot_timeout_min"], 2, 120)
 
 
 def edit_ssh(cfg):
     s = cfg["ssh"]
     s["user"] = ask("Service-User auf Master und Satelliten", s["user"], validate=v_name)
-    s["key"] = ask("Privater SSH-Schluessel des Update-Servers", s["key"])
+    s["key"] = ask("Privater SSH-Schlüssel des Update-Servers", s["key"])
     s["connect_timeout"] = ask_int("Verbindungs-Timeout (Sekunden)", s["connect_timeout"], 3, 120)
     s["jumphost"] = ask("Standard-Jumphost (leer = keiner, Format user@host[:port])", s["jumphost"], required=False)
     ensure_ssh_key(cfg)
@@ -246,11 +246,11 @@ def edit_repo(cfg):
     print(dim("Die Spiegel je Betriebssystem stehen unter Repository -> Betriebssysteme."))
     r["filter_mode"] = ask_choice("Umfang der apt-Spiegel (Ubuntu/Debian)", [
         ("packages", "Nur Pakete, die auf den Systemen installiert sind (klein, empfohlen)"),
-        ("full", "Kompletter Spiegel (sehr gross, > 100 GB je Version)")], r["filter_mode"])
-    print(dim("Aufbewahrung der Staende je Repo: Menue f (Freigaben) -> 7."))
+        ("full", "Kompletter Spiegel (sehr groß, > 100 GB je Version)")], r["filter_mode"])
+    print(dim("Aufbewahrung der Stände je Repo: Menü f (Freigaben) -> 6."))
     r["sync_retries"] = ask_int("Wiederholungen bei Download-Fehlern", r["sync_retries"], 1, 10)
     r["full_verify_days"] = ask_int("rpm-Spiegel: nach wie vielen Tagen alle Pakete erneut gegen die "
-                                    "Herstellersignatur pruefen?", r.get("full_verify_days", 7), 1, 90)
+                                    "Herstellersignatur prüfen?", r.get("full_verify_days", 7), 1, 90)
     edit_checkmk(cfg)
 
 
@@ -260,9 +260,9 @@ def edit_checkmk(cfg):
     ck["edition"] = ask("Checkmk-Edition (Paketname check-mk-<edition>-...)", ck["edition"],
                         validate=lambda s: None if s.isalpha() and s.islower() else "z. B. community, ultimate")
     if before and ck["edition"] != before:
-        print(yellow("  Achtung: Das aendert nur, wonach gesucht wird. Die Sites selbst wechseln die Edition"))
-        print(yellow("  ueber Menue 7 -> 6 (Edition wechseln). Bis dahin werden Sites mit anderer Edition uebersprungen."))
-        if not ask_yes("  Trotzdem nur die Einstellung aendern?", False):
+        print(yellow("  Achtung: Das ändert nur, wonach gesucht wird. Die Sites selbst wechseln die Edition"))
+        print(yellow("  über Menü 5 -> 6 -> 1 (Edition wechseln). Bis dahin werden Sites mit anderer Edition übersprungen."))
+        if not ask_yes("  Trotzdem nur die Einstellung ändern?", False):
             ck["edition"] = before
     if ck["edition"] != "community":
         ck["credentials_file"] = ask("Datei mit Download-Zugangsdaten (user:passwort)", ck["credentials_file"])
@@ -270,23 +270,23 @@ def edit_checkmk(cfg):
             store_secret(ck["credentials_file"], "Checkmk-Download-Zugang im Format user:passwort")
     ck["auto_patch"] = ask_yes("Neue Patch-Versionen automatisch laden und einspielen?", ck["auto_patch"])
     ck["major_download"] = ask_yes("Neue Major-Versionen sofort ins Repo laden?", ck["major_download"])
-    ck["major_auto"] = ask_yes("Major-Updates automatisch im Wartungsfenster einspielen (mit Regelpruefung)?",
+    ck["major_auto"] = ask_yes("Major-Updates automatisch im Wartungsfenster einspielen (mit Regelprüfung)?",
                                ck["major_auto"])
     if ck["major_auto"]:
         cur = ",".join(f"{k}={v}" for k, v in ck.get("min_patch", {}).items())
         print(dim("  Optional: Mindest-Patchstand vor einem Major-Schritt, z. B. 2.6.0=2.5.0p20 (mehrere mit Komma)."))
-        print(dim("  Unabhaengig davon gilt immer: erst neuester Patch des alten Zweigs, nur ein Zweig pro Lauf."))
-        raw = ask("Mindest-Patchstaende", cur, required=False, validate=_v_minpatch)
+        print(dim("  Unabhängig davon gilt immer: erst neuester Patch des alten Zweigs, nur ein Zweig pro Lauf."))
+        raw = ask("Mindest-Patchstände", cur, required=False, validate=_v_minpatch)
         ck["min_patch"] = dict(x.strip().split("=", 1) for x in raw.split(",") if "=" in x)
-    print(dim("  Checkmk-Pakete werden immer gegen die Signatur von Checkmk geprueft (nicht abschaltbar)."))
+    print(dim("  Checkmk-Pakete werden immer gegen die Signatur von Checkmk geprüft (nicht abschaltbar)."))
     ck["backup"] = ask_choice("Backup der Site vor dem Update", [
         ("no-past", "Konfiguration ohne Messdaten-Historie (schnell, empfohlen)"),
-        ("full", "Komplett inkl. Historie (langsam, gross)"),
-        ("none", "Kein Backup (kein automatischer Rollback moeglich)")], ck["backup"])
+        ("full", "Komplett inkl. Historie (langsam, groß)"),
+        ("none", "Kein Backup (kein automatischer Rollback möglich)")], ck["backup"])
     if ck["backup"] != "none":
         ck["keep_backups"] = ask_int("Backups pro Site behalten", ck["keep_backups"], 1, 20)
-        ck["auto_rollback"] = ask_yes("Bei Fehler automatisch auf das Backup zurueckrollen?", ck["auto_rollback"])
-    ck["repo_cleanup"] = ask_yes("Checkmk-Pakete automatisch aus dem Repo loeschen, sobald keine Site sie mehr braucht?",
+        ck["auto_rollback"] = ask_yes("Bei Fehler automatisch auf das Backup zurückrollen?", ck["auto_rollback"])
+    ck["repo_cleanup"] = ask_yes("Checkmk-Pakete automatisch aus dem Repo löschen, sobald keine Site sie mehr braucht?",
                                  ck.get("repo_cleanup", True))
     ck["omd_cleanup"] = ask_yes("Nach erfolgreichem Update alte Checkmk-Versionen auf den Systemen entfernen (omd cleanup)?",
                                 ck.get("omd_cleanup", True))
@@ -306,7 +306,7 @@ def edition_from_version(v):
 
 # ================================================================ Import alter Skript-Einstellungen
 def import_legacy(cfg):
-    """Uebernimmt Werte aus conf/settings.conf und conf/kunden.list (Shell-Skript-Variante)."""
+    """Übernimmt Werte aus conf/settings.conf und conf/kunden.list (Shell-Skript-Variante)."""
     found = []
     conf = HOME / "conf"
     sfile = conf / "settings.conf"
@@ -365,26 +365,26 @@ def wizard(cfg=None):
     first = cfg is None
     cfg = cfg or config.default_config()
     header("updatemanager-checkmk – Einrichtung" if first else "Einrichtungsassistent")
-    print("Der Assistent fragt alle Einstellungen ab. [Werte in Klammern] = Vorschlag, Enter uebernimmt.")
+    print("Der Assistent fragt alle Einstellungen ab. [Werte in Klammern] = Vorschlag, Enter übernimmt.")
     print(dim("Abbrechen jederzeit mit Strg+C – bis zum Ende wird nichts gespeichert."))
     if first:
         found = import_legacy(cfg)
         if found:
-            print(green("\nVorhandene Einstellungen gefunden und als Vorschlag uebernommen:"))
+            print(green("\nVorhandene Einstellungen gefunden und als Vorschlag übernommen:"))
             for f in found:
                 print(green(f"  - {f}"))
 
     header("1/6  Repository und Tunnel")
-    print(dim(f"Repo-Daten liegen unter {cfg['repo']['root']}. Satelliten erreichen das Repo nur ueber den SSH-Tunnel."))
-    cfg["repo"]["root"] = ask("Verzeichnis fuer die Repo-Daten", cfg["repo"]["root"])
+    print(dim(f"Repo-Daten liegen unter {cfg['repo']['root']}. Satelliten erreichen das Repo nur über den SSH-Tunnel."))
+    cfg["repo"]["root"] = ask("Verzeichnis für die Repo-Daten", cfg["repo"]["root"])
     edit_tunnel(cfg)
-    print(dim("Welche Betriebssysteme gespiegelt werden, erkennt das Programm spaeter automatisch."))
+    print(dim("Welche Betriebssysteme gespiegelt werden, erkennt das Programm später automatisch."))
     cfg["repo"]["filter_mode"] = ask_choice("Umfang der apt-Spiegel (Ubuntu/Debian)", [
         ("packages", "Nur Pakete, die auf den Systemen installiert sind (klein, empfohlen)"),
-        ("full", "Kompletter Spiegel (sehr gross, > 100 GB je Version)")], cfg["repo"]["filter_mode"])
+        ("full", "Kompletter Spiegel (sehr groß, > 100 GB je Version)")], cfg["repo"]["filter_mode"])
 
     header("2/6  SSH-Zugang zu Master und Satelliten")
-    print(dim("Der Update-Server meldet sich per Schluessel als Service-User an (kein Passwort, eingeschraenktes sudo)."))
+    print(dim("Der Update-Server meldet sich per Schlüssel als Service-User an (kein Passwort, eingeschränktes sudo)."))
     edit_ssh(cfg)
 
     header("3/6  Checkmk-Master")
@@ -403,8 +403,8 @@ def wizard(cfg=None):
     header("6/6  Kunden (Satelliten)")
     for c in cfg["customers"]:
         print(f"  - {c['name']}  {c['host']}  Site {c['site'] or '-'}  Checkmk-Host {c['checkmk_host'] or '-'}")
-    print(dim("Kunden lassen sich jederzeit spaeter anlegen: Menue 2 -> n."))
-    while ask_yes("Kunden hinzufuegen?", not cfg["customers"]):
+    print(dim("Kunden lassen sich jederzeit später anlegen: Menü 2 -> n."))
+    while ask_yes("Kunden hinzufügen?", not cfg["customers"]):
         edit_customer(cfg)
 
     config.save(cfg)
@@ -413,8 +413,8 @@ def wizard(cfg=None):
 
 
 # ================================================================ Systemeinrichtung
-NGINX_TEMPLATE = """# erzeugt von updatemanager-checkmk – Aenderungen ueber das Menue
-# Freigabe-Repo (Repo 2): fuer alle Kunden und den Master (ueber den SSH-Tunnel)
+NGINX_TEMPLATE = """# erzeugt von updatemanager-checkmk – Änderungen über das Menü
+# Freigabe-Repo (Repo 2): für alle Kunden und den Master (über den SSH-Tunnel)
 server {{
     listen {port};
     server_name _;
@@ -422,7 +422,7 @@ server {{
     autoindex on;
     location /test/ {{ return 404; }}
 }}
-# Test-Repo (Repo 1): nur lokal – fuer Labor-Systeme und den Kanal "Sofort" (ueber den SSH-Tunnel)
+# Test-Repo (Repo 1): nur lokal – für Labor-Systeme und den Kanal "Sofort" (über den SSH-Tunnel)
 server {{
     listen 127.0.0.1:{test_port};
     server_name _;
@@ -453,7 +453,7 @@ def system_setup(cfg, log):
     root = str(repo.root)
     steps = [
         ("Paketquellen aktualisieren", ["sudo", "apt-get", "-q", "update"]),
-        ("Pakete installieren (aptly, nginx, gnupg, chrony, Debian-Schluessel)",
+        ("Pakete installieren (aptly, nginx, gnupg, chrony, Debian-Schlüssel)",
          ["sudo", "apt-get", "-q", "-y", "install", "aptly", "nginx", "gnupg", "chrony", "debian-archive-keyring"]),
         ("Repo-Verzeichnisse anlegen", ["sudo", "mkdir", "-p", f"{root}/aptly/public/test", f"{root}/checkmk"]),
         ("Rechte setzen", ["sudo", "chown", "-R", f"{user}:", root]),
@@ -464,12 +464,12 @@ def system_setup(cfg, log):
             log.err(f"Fehlgeschlagen: {label}")
             return False
     has_rpm = any(p["family"] != "apt" for p in cfg["os_profiles"].values())
-    print(dim("  Fuer Kunden mit RHEL/Rocky/Alma/Oracle/SUSE braucht der Update-Server dnf und createrepo_c."))
+    print(dim("  Für Kunden mit RHEL/Rocky/Alma/Oracle/SUSE braucht der Update-Server dnf und createrepo_c."))
     if ask_yes("RPM-Werkzeuge installieren?", has_rpm):
         log.info(bold("> RPM-Werkzeuge installieren (dnf, dnf-plugins-core, createrepo-c)"))
         if run(["sudo", "apt-get", "-q", "-y", "install", "dnf", "dnf-plugins-core", "createrepo-c", "rpm"],
                interactive=True)[0]:
-            log.warn("RPM-Werkzeuge konnten nicht installiert werden – rpm-Spiegel stehen dann nicht zur Verfuegung")
+            log.warn("RPM-Werkzeuge konnten nicht installiert werden – rpm-Spiegel stehen dann nicht zur Verfügung")
 
     log.info(bold("> aptly konfigurieren"))
     repo.write_aptly_conf()
@@ -491,20 +491,20 @@ def system_setup(cfg, log):
         log.err("nginx-Konfiguration fehlerhaft")
         return False
 
-    log.info(bold("> Signaturschluessel von Ubuntu und Debian fuer aptly"))
+    log.info(bold("> Signaturschlüssel von Ubuntu und Debian für aptly"))
     for kr in ("/usr/share/keyrings/ubuntu-archive-keyring.gpg", "/usr/share/keyrings/debian-archive-keyring.gpg"):
         if Path(kr).exists():
             run(["gpg", "--no-default-keyring", "--keyring", "trustedkeys.gpg", "--import", kr], log, quiet=True)
 
-    log.info(bold("> Signierschluessel fuer das Freigabe-Repo"))
+    log.info(bold("> Signierschlüssel für das Freigabe-Repo"))
     if not gpg_setup(cfg, log):
         return False
-    log.info(bold("> Signierschluessel fuer das Test-Repo"))
+    log.info(bold("> Signierschlüssel für das Test-Repo"))
     from . import keys as _keys
     if not _keys.ensure_test_key(cfg, log):
         return False
 
-    log.info(bold("> Zeitquelle (NTP) fuer die Kunden"))
+    log.info(bold("> Zeitquelle (NTP) für die Kunden"))
     print(dim("  Satelliten ohne Internet brauchen eine interne Zeitquelle (sonst lehnt apt das Repo ab)."))
     if ask_yes("Diesen Server per chrony als Zeitquelle anbieten?", bool(cfg.get("ntp_server"))):
         net = ask("Erlaubtes Netz der Kunden (CIDR, z. B. 192.168.10.0/24)")
@@ -513,9 +513,9 @@ def system_setup(cfg, log):
         cfg["ntp_server"] = ask("Adresse dieses Servers aus Sicht der Kunden",
                                 cfg.get("ntp_server") or "", validate=v_host)
     elif cfg.get("ntp_server"):
-        cfg["ntp_server"] = ask("NTP-Server fuer die Kunden (leer = keiner)", cfg["ntp_server"], required=False)
+        cfg["ntp_server"] = ask("NTP-Server für die Kunden (leer = keiner)", cfg["ntp_server"], required=False)
 
-    log.info(bold("> Checkmk-Repos veroeffentlichen (Test und Freigabe)"))
+    log.info(bold("> Checkmk-Repos veröffentlichen (Test und Freigabe)"))
     for p in repo.profiles(only_used=False):
         repo.ensure_checkmk_repo(p)
     repo.export_key(_keys.PROD)
@@ -525,8 +525,8 @@ def system_setup(cfg, log):
 
 
 def system_check(cfg, log):
-    """Prueft die Einrichtung des Update-Servers."""
-    header("Pruefung Update-Server")
+    """Prüft die Einrichtung des Update-Servers."""
+    header("Prüfung Update-Server")
     repo = Repo(cfg, log)
     ok = True
 
@@ -536,15 +536,15 @@ def system_check(cfg, log):
         print(f"  {green('OK ') if good else red('!! ')} {text}" + (dim(f"  – {hint}") if hint and not good else ""))
 
     for prog in ("aptly", "nginx", "gpg", "ssh", "chronyd"):
-        item(bool(shutil.which(prog) or Path(f"/usr/sbin/{prog}").exists()), f"Programm {prog}", "Einrichtung ausfuehren")
+        item(bool(shutil.which(prog) or Path(f"/usr/sbin/{prog}").exists()), f"Programm {prog}", "Einrichtung ausführen")
     item(repo.aptly_conf.exists(), f"aptly-Konfiguration {repo.aptly_conf}")
-    item(Path(expand(cfg["ssh"]["key"])).exists(), f"SSH-Schluessel {cfg['ssh']['key']}", "Menue 5")
-    item(Path(expand(cfg["master"]["api_secret_file"])).exists(), "Automation-Secret des Masters", "Menue 3")
+    item(Path(expand(cfg["ssh"]["key"])).exists(), f"SSH-Schlüssel {cfg['ssh']['key']}", "Menü 5 -> 2")
+    item(Path(expand(cfg["master"]["api_secret_file"])).exists(), "Automation-Secret des Masters", "Menü 2 -> Master")
     keys = [k["fpr"] for k in gpg_secret_keys()]
-    item(cfg["repo"].get("gpg_key") in keys, "Signierschluessel Freigabe-Repo", "Einrichtung ausfuehren")
+    item(cfg["repo"].get("gpg_key") in keys, "Signierschlüssel Freigabe-Repo", "Einrichtung ausführen")
     item(bool(cfg["repo"].get("test_gpg_key")) and cfg["repo"]["test_gpg_key"] in keys,
-         "Signierschluessel Test-Repo", "Einrichtung ausfuehren oder Repo-Sync (legt ihn an)")
-    item((repo.public_dir / "repo-key.asc").exists(), "Oeffentlicher Repo-Schluessel exportiert")
+         "Signierschlüssel Test-Repo", "Einrichtung ausführen oder Repo-Sync (legt ihn an)")
+    item((repo.public_dir / "repo-key.asc").exists(), "Öffentlicher Repo-Schlüssel exportiert")
     from .osprofiles import repo_probe_path
     import urllib.request
     for p in repo.profiles():
@@ -560,12 +560,12 @@ def system_check(cfg, log):
                     item(r.status == 200, f"{label} {p['id']} per HTTP erreichbar")
             except Exception as e:
                 item(False, f"{label} {p['id']} per HTTP erreichbar ({url})",
-                     f"{e} – erst Repo synchronisieren? Test-Repo: Einrichtung erneut ausfuehren (nginx)")
+                     f"{e} – erst Repo synchronisieren? Test-Repo: Einrichtung erneut ausführen (nginx)")
     if any(p["family"] != "apt" for p in repo.profiles()):
         for prog in ("dnf", "createrepo_c", "rpmkeys"):
-            item(bool(shutil.which(prog)), f"Programm {prog} (fuer rpm-Spiegel und Signaturpruefung)",
-                 "Einrichtung ausfuehren")
-    item(timer_state() == "neu", "Zeitplan aktiv", "Menue 4")
+            item(bool(shutil.which(prog)), f"Programm {prog} (für rpm-Spiegel und Signaturprüfung)",
+                 "Einrichtung ausführen")
+    item(timer_state() == "neu", "Zeitplan aktiv", "Menü 4")
     return ok
 
 
@@ -584,9 +584,12 @@ PREP_TEMPLATE = r"""#!/bin/bash
 set -euo pipefail
 SVC_USER="@@SVC_USER@@"
 TUNNEL_PORT="@@TUNNEL_PORT@@"
+TEST_TUNNEL_PORT="@@TEST_TUNNEL_PORT@@"
+WITH_REPO1="@@WITH_REPO1@@"        # 1 = Labor / Kanal Sofort: zusaetzlich Repo 1 (Test)
 NTP_SERVER="@@NTP@@"
 TZONE="@@TZ@@"
-REPO="http://127.0.0.1:$TUNNEL_PORT"
+REPO="http://127.0.0.1:$TUNNEL_PORT"           # Repo 2 (Freigabe)
+REPO1="http://127.0.0.1:$TEST_TUNNEL_PORT"     # Repo 1 (Test)
 BK=/root/updatemanager-backup-sources
 
 [ "$(id -u)" -eq 0 ] || { echo "Bitte mit sudo ausfuehren."; exit 1; }
@@ -711,6 +714,23 @@ Suites: $VERSION_CODENAME
 Components: main
 Signed-By: $KEYFILE_APT
 SRC
+  if [ "$WITH_REPO1" = 1 ]; then
+    cat >> /etc/apt/sources.list.d/updatemanager.sources <<SRC
+
+# Repo 1 (Test) – nur Labor und Kanal Sofort: Neues, das noch nicht freigegeben ist
+Types: deb
+URIs: $REPO1/$ID
+Suites: $VERSION_CODENAME
+Components: main
+Signed-By: $KEYFILE_APT
+
+Types: deb
+URIs: $REPO1/checkmk
+Suites: $VERSION_CODENAME
+Components: main
+Signed-By: $KEYFILE_APT
+SRC
+  fi
   ;;
 dnf)
   # Herstellerschluessel aus den bisherigen Repo-Dateien (nicht aus unseren eigenen; sonst aus der Sicherung)
@@ -729,6 +749,18 @@ dnf)
     echo "[umc-checkmk]"; echo "name=updatemanager-checkmk Checkmk"
     echo "baseurl=$REPO/rpm/$PROFILE/checkmk/"; echo "enabled=1"
     echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=$RPM_KEYS file://$KEYFILE_CMK"
+    if [ "$WITH_REPO1" = 1 ]; then
+      echo; echo "# Repo 1 (Test) – nur Labor und Kanal Sofort"
+      for r in $REPOS; do
+        echo "[umc-test-$r]"; echo "name=updatemanager-checkmk Repo 1 $PROFILE $r"
+        echo "baseurl=$REPO1/rpm/$PROFILE/current/$r/"; echo "enabled=1"; echo "skip_if_unavailable=True"
+        echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=${VENDOR_KEY:+$VENDOR_KEY }$RPM_KEYS"
+        echo
+      done
+      echo "[umc-test-checkmk]"; echo "name=updatemanager-checkmk Repo 1 Checkmk"
+      echo "baseurl=$REPO1/rpm/$PROFILE/checkmk/"; echo "enabled=1"; echo "skip_if_unavailable=True"
+      echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=$RPM_KEYS file://$KEYFILE_CMK"
+    fi
   } > /etc/yum.repos.d/updatemanager-checkmk.repo
   ;;
 zypper)
@@ -739,6 +771,14 @@ zypper)
   done
   printf '[umc-checkmk]\nname=updatemanager-checkmk Checkmk\nbaseurl=%s/rpm/%s/checkmk/\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\npkg_gpgcheck=1\nrepo_gpgcheck=1\ngpgkey=%s file://%s\n' \
     "$REPO" "$PROFILE" "$RPM_KEYS" "$KEYFILE_CMK" > /etc/zypp/repos.d/updatemanager-checkmk.repo
+  rm -f /etc/zypp/repos.d/updatemanager-test-*.repo
+  if [ "$WITH_REPO1" = 1 ]; then
+    for r in $REPOS checkmk; do
+      [ "$r" = checkmk ] && u="$REPO1/rpm/$PROFILE/checkmk/" || u="$REPO1/rpm/$PROFILE/current/$r/"
+      printf '[umc-test-%s]\nname=updatemanager-checkmk Repo 1 %s\nbaseurl=%s\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\nrepo_gpgcheck=1\npkg_gpgcheck=1\ngpgkey=%s file://%s\n' \
+        "$r" "$r" "$u" "$RPM_KEYS" "$KEYFILE_CMK" > "/etc/zypp/repos.d/updatemanager-test-$r.repo"
+    done
+  fi
   ;;
 esac
 
@@ -797,7 +837,7 @@ def prepare_script(cfg, t, log):
     """Erzeugt vorbereitung/updatemanager-vorbereiten-<name>.sh. Liefert den Pfad oder None."""
     pk = pubkey(cfg)
     if not pk:
-        log.err("Kein oeffentlicher SSH-Schluessel – zuerst unter 'SSH & Tunnel' erzeugen.")
+        log.err("Kein öffentlicher SSH-Schlüssel – zuerst unter 'SSH & Tunnel' erzeugen.")
         return None
     repo = Repo(cfg, log)
     from . import keys as _keys
@@ -806,10 +846,10 @@ def prepare_script(cfg, t, log):
     kinds = [_keys.PROD] + ([_keys.TEST] if ch in ("sofort", "labor") else [])
     key = _keys.export(cfg, [_keys.PROD])
     if "BEGIN PGP PUBLIC KEY" not in key:
-        log.err("Repo-Signierschluessel fehlt – zuerst 'System einrichten' ausfuehren.")
+        log.err("Repo-Signierschlüssel fehlt – zuerst 'System einrichten' ausführen.")
         return None
     if _keys.TEST in kinds and not _keys.fpr(cfg, _keys.TEST):
-        log.err("Schluessel des Test-Repos fehlt – zuerst einen Repo-Sync ausfuehren (legt ihn an).")
+        log.err("Schlüssel des Test-Repos fehlt – zuerst einen Repo-Sync ausführen (legt ihn an).")
         return None
     import base64 as _b64
     apt_ring = _b64.encodebytes(_keys.export(cfg, kinds, armor=False)).decode().strip()
@@ -818,8 +858,8 @@ def prepare_script(cfg, t, log):
         cmk_key = repo.checkmk_public_key()
     except Exception as e:
         cmk_key = ""
-        log.warn(f"Signaturschluessel von Checkmk nicht verfuegbar ({e}) – rpm-Systeme lassen sich damit nicht "
-                 "vorbereiten (Ubuntu/Debian schon). Erst einen Repo-Sync ausfuehren.")
+        log.warn(f"Signaturschlüssel von Checkmk nicht verfügbar ({e}) – rpm-Systeme lassen sich damit nicht "
+                 "vorbereiten (Ubuntu/Debian schon). Erst einen Repo-Sync ausführen.")
     PREP_DIR.mkdir(parents=True, exist_ok=True)
     fname = f"updatemanager-vorbereiten-{t['name']}.sh"
     text = PREP_TEMPLATE
@@ -827,12 +867,15 @@ def prepare_script(cfg, t, log):
         "@@NAME@@": t["name"], "@@HOST@@": t["host"], "@@DATE@@": f"{now():%d.%m.%Y %H:%M}",
         "@@SERVER@@": socket.gethostname(), "@@FILE@@": fname,
         "@@SVC_USER@@": cfg["ssh"]["user"], "@@TUNNEL_PORT@@": str(cfg["repo"]["tunnel_port"]),
+        "@@TEST_TUNNEL_PORT@@": str(cfg["repo"].get("test_tunnel_port", 3143)),
+        "@@WITH_REPO1@@": "1" if ch in ("sofort", "labor") else "0",
         "@@NTP@@": cfg.get("ntp_server", ""), "@@TZ@@": cfg["schedule"]["timezone"],
         "@@RPM_CASES@@": _rpm_cases(cfg), "@@PUBKEY@@": pk, "@@REPOKEY@@": key.strip(),
         "@@CMKKEYFILE@@": CMK_KEY_RPM, "@@CMKKEY@@": cmk_key.strip(),
         "@@APTKEYRING@@": apt_ring, "@@TESTKEY@@": test_key.strip(), "@@CHANNEL@@": ch,
-        "@@CHANNEL_TEXT@@": {"freigabe": "nur freigegebene Pakete (Freigabe-Repo)",
-                             "sofort": "ungetestet aus dem Test-Repo", "labor": "Labor-System (Test-Repo)"}[ch],
+        "@@CHANNEL_TEXT@@": {"freigabe": "nur Freigegebenes (Repo 2)",
+                             "sofort": "auch Ungetestetes (Repo 2 + Repo 1)",
+                             "labor": "Labor-System (Repo 2 + Repo 1)"}[ch],
     }.items():
         text = text.replace(k, v)
     path = PREP_DIR / fname
@@ -842,7 +885,7 @@ def prepare_script(cfg, t, log):
 
 
 def push_prepare(cfg, t, log):
-    """Kopiert das Skript per scp auf das Zielsystem und fuehrt es mit sudo aus (Admin-Login noetig)."""
+    """Kopiert das Skript per scp auf das Zielsystem und führt es mit sudo aus (Admin-Login nötig)."""
     path = prepare_script(cfg, t, log)
     if not path:
         return False
@@ -856,7 +899,7 @@ def push_prepare(cfg, t, log):
     if run(["scp", "-P", port, *jopt, str(path), f"{dest}:/tmp/{path.name}"], interactive=True)[0]:
         log.err("Kopieren fehlgeschlagen")
         return False
-    log.info("Fuehre das Skript mit sudo aus")
+    log.info("Führe das Skript mit sudo aus")
     rc = run(["ssh", "-t", "-p", port, *jopt, dest,
               f"sudo bash /tmp/{path.name}; rc=$?; rm -f /tmp/{path.name}; exit $rc"], interactive=True)[0]
     if rc:
@@ -880,7 +923,7 @@ def timer_units(cfg):
     home = os.environ.get("UMC_HOME", "/opt/updatemanager-checkmk")
     return {
         f"{TICK}.service": f"""[Unit]
-Description=updatemanager-checkmk: Zeitplan pruefen (Repo-Sync, Wartungsfenster)
+Description=updatemanager-checkmk: Zeitplan prüfen (Repo-Sync, Wartungsfenster)
 Wants=network-online.target
 After=network-online.target
 
@@ -892,7 +935,7 @@ ExecStart={EXE} tick
 TimeoutStartSec=24h
 """,
         f"{TICK}.timer": """[Unit]
-Description=updatemanager-checkmk: Zeitplan jede Minute pruefen
+Description=updatemanager-checkmk: Zeitplan jede Minute prüfen
 
 [Timer]
 OnCalendar=*-*-* *:*:00
@@ -919,7 +962,7 @@ def timer_state():
 def install_timers(cfg, log):
     from .scheduler import mark_past
     if not Path(EXE).exists():
-        log.warn(f"{EXE} fehlt – bitte install.sh ausfuehren.")
+        log.warn(f"{EXE} fehlt – bitte install.sh ausführen.")
     # alte Timer mit festen Uhrzeiten (bis 0.4.0) entfernen
     old = [n for n in OLD_UNITS if Path(f"/etc/systemd/system/{n}").exists()]
     if old:
@@ -934,7 +977,7 @@ def install_timers(cfg, log):
     run(["sudo", "systemctl", "daemon-reload"], interactive=True)
     rc = run(["sudo", "systemctl", "enable", "--now", f"{TICK}.timer"], interactive=True)[0]
     if rc == 0:
-        log.ok("Zeitplan aktiv. Aenderungen an den Uhrzeiten gelten ab jetzt sofort – auch aus der Weboberflaeche.")
+        log.ok("Zeitplan aktiv. Änderungen an den Uhrzeiten gelten ab jetzt sofort – auch aus der Weboberfläche.")
         for line in next_runs(cfg):
             log.info(f"  {line}")
     return rc == 0
@@ -951,8 +994,8 @@ def remove_timers(log):
 
 def show_timers():
     st = timer_state()
-    print({"neu": green("  Zeitplan aktiv (prueft jede Minute)."),
-           "alt": yellow("  Alte Timer mit festen Zeiten aktiv – bitte 'Zeitplan aktivieren' ausfuehren (Umstellung)."),
+    print({"neu": green("  Zeitplan aktiv (prüft jede Minute)."),
+           "alt": yellow("  Alte Timer mit festen Zeiten aktiv – bitte 'Zeitplan aktivieren' ausführen (Umstellung)."),
            None: red("  Zeitplan ist NICHT aktiv – es laufen keine automatischen Updates.")}[st])
     run(["systemctl", "list-timers", "--all", "--no-pager", "updatemanager-checkmk-*"], interactive=True)
 
@@ -962,4 +1005,4 @@ def next_runs(cfg):
     try:
         return nr(cfg)
     except (ValueError, KeyError) as e:
-        return [f"Zeitplan ungueltig: {e}"]
+        return [f"Zeitplan ungültig: {e}"]

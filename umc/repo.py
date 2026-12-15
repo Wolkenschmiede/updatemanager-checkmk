@@ -42,6 +42,7 @@ PKG_DIR = STATE_DIR / "pakete"
 DL_BASE = os.environ.get("UMC_DL_BASE", "https://download.checkmk.com/checkmk")
 STAMP_RE = r"(\d{8}-\d{4,6})"
 KEEP_REJECTED = 5                   # so viele abgelehnte Dateien bleiben zur Untersuchung liegen
+EMPTY = "leer"          # Name des leeren Stands in Repo 1 (rpm: Verzeichnis, apt: Snapshot leer-<profil>)
 DEB_RE = re.compile(r"^check-mk-([a-z]+)-(\d+\.\d+\.\d+(?:p\d+)?)_0\.([a-z0-9]+)_amd64\.deb$")
 RPM_RE = re.compile(r"^check-mk-([a-z]+)-(\d+\.\d+\.\d+(?:p\d+)?)-([a-z0-9]+)-\d+\.x86_64\.rpm$")
 
@@ -83,7 +84,7 @@ class Repo:
 
     @staticmethod
     def prefix(kind, base):
-        """aptly-Veroeffentlichungspfad eines Repos ('ubuntu' bzw. 'test/ubuntu')."""
+        """aptly-Veröffentlichungspfad eines Repos ('ubuntu' bzw. 'test/ubuntu')."""
         return base if kind == PROD else f"test/{base}"
 
     @property
@@ -135,7 +136,7 @@ class Repo:
 
     # ============================================================ Profile
     def profiles(self, only_used=True):
-        """Aktive OS-Profile; standardmaessig nur die, die ein erfasstes System nutzt."""
+        """Aktive OS-Profile; standardmäßig nur die, die ein erfasstes System nutzt."""
         profs = [p for p in self.cfg["os_profiles"].values() if p.get("enabled", True)]
         if not only_used:
             return profs
@@ -152,7 +153,7 @@ class Repo:
 
     # ============================================================ Paketlisten
     def refresh_package_lists(self, remote, targets):
-        """Installierte Pakete jedes Systems (Grundlage fuer den apt-Filter)."""
+        """Installierte Pakete jedes Systems (Grundlage für den apt-Filter)."""
         PKG_DIR.mkdir(parents=True, exist_ok=True)
         ok = True
         cmd = ("if command -v dpkg-query >/dev/null 2>&1; then dpkg-query -W -f='${Package}\\n'; "
@@ -200,7 +201,7 @@ class Repo:
     def sync(self):
         profs = self.profiles()
         if not profs:
-            self.log.err("Keine Betriebssysteme bekannt – zuerst 'Systeme erfassen' (Menue Repository).")
+            self.log.err("Keine Betriebssysteme bekannt – zuerst 'Systeme erfassen' (Menü 5 -> 1 -> 2).")
             return False
         ok = True
         for p in profs:
@@ -245,10 +246,10 @@ class Repo:
                 self.log.info(f"Mirror {name} anlegen")
                 if self.aptly("mirror", "create", "-architectures=amd64", *fargs, name,
                               m["url"], m["dist"], *m.get("components", ["main"]))[0]:
-                    self.log.err(f"Mirror {name} konnte nicht angelegt werden (Signaturschluessel importiert?)")
+                    self.log.err(f"Mirror {name} konnte nicht angelegt werden (Signaturschlüssel importiert?)")
                     return False
             elif known.get(name) != fhash:
-                self.log.info(f"Paketfilter fuer {name} aktualisieren")
+                self.log.info(f"Paketfilter für {name} aktualisieren")
                 if self.aptly("mirror", "edit", *(fargs or ["-filter="]), name)[0]:
                     return False
             for attempt in range(1, retries + 1):
@@ -256,7 +257,7 @@ class Repo:
                 rc, out = self.aptly("mirror", "update", name, quiet=True, on_line=self._progress(),
                                      timeout=int(self.r.get("sync_timeout_min", 240)) * 60)
                 if rc == -9:
-                    out += f"\nAbgebrochen: Zeitlimit von {self.r.get('sync_timeout_min', 240)} Minuten ueberschritten"
+                    out += f"\nAbgebrochen: Zeitlimit von {self.r.get('sync_timeout_min', 240)} Minuten überschritten"
                 if rc == 0:
                     n_new = len(re.findall(r"Success downloading \S+\.deb", out))
                     self.log.info(f"  {name}: {n_new} Pakete neu geladen")
@@ -305,7 +306,7 @@ class Repo:
         return {tuple(x.split()[:2]) for x in out.splitlines() if len(x.split()) >= 2}
 
     def publish_snapshot(self, p, snap, kind=PROD):
-        """apt: Stand im Test- oder Freigabe-Repo veroeffentlichen (mit dem Schluessel dieses Repos)."""
+        """apt: Stand im Test- oder Freigabe-Repo veröffentlichen (mit dem Schlüssel dieses Repos)."""
         prefix = self.prefix(kind, p["distro"])
         with self._pub_lock:
             if (prefix, p["codename"]) in self.published():
@@ -314,7 +315,7 @@ class Repo:
                 rc, _ = self.aptly("publish", "snapshot", *self._gpg(kind), f"-distribution={p['codename']}",
                                    "-component=main", snap, prefix)
         if rc:
-            self.log.err(f"Veroeffentlichen fehlgeschlagen ({prefix} {snap})")
+            self.log.err(f"Veröffentlichen fehlgeschlagen ({prefix} {snap})")
         return rc == 0
 
     def _snap_stamp(self, p, name):
@@ -329,17 +330,17 @@ class Repo:
         return self._snap_stamp(p, name) if p["family"] == "apt" else name
 
     def snapshots(self, p, kind=TEST):
-        """Staende eines Profils, aelteste zuerst. apt: alle aptly-Staende (beide Repos teilen sie);
-        rpm: die Staende im Verzeichnis des Repos."""
+        """Stände eines Profils, älteste zuerst. apt: alle aptly-Stände (beide Repos teilen sie);
+        rpm: die Stände im Verzeichnis des Repos."""
         if p["family"] != "apt":
             d = self.pub(kind) / "rpm" / p["id"] / "snapshots"
-            return sorted(x.name for x in d.iterdir()) if d.exists() else []
+            return sorted(x.name for x in d.iterdir() if x.name != EMPTY) if d.exists() else []
         rc, out = self.aptly("snapshot", "list", "-raw", mutating=False, quiet=True)
         names = [n for n in out.split() if self._snap_stamp(p, n)] if rc == 0 else []
         return sorted(names, key=lambda n: self._snap_stamp(p, n))
 
     def remember_snapshots(self):
-        """Repo-Staende fuer die Weboberflaeche merken (dort ohne aptly-Aufruf anzeigbar)."""
+        """Repo-Stände für die Weboberfläche merken (dort ohne aptly-Aufruf anzeigbar)."""
         if self.dry:
             return
         data = {}
@@ -352,16 +353,59 @@ class Repo:
         update_state(lambda s: s.update({"repo_snapshots": {"time": now().isoformat(timespec="seconds"), **data}}))
 
     def current_snapshot(self, p, kind=PROD):
+        """Veröffentlichter Stand eines Repos – None, wenn nichts oder der leere Stand veröffentlicht ist."""
         if p["family"] != "apt":
             cur = self.pub(kind) / "rpm" / p["id"] / "current"
-            return os.readlink(cur).split("/")[-1] if cur.is_symlink() else None
+            name = os.readlink(cur).split("/")[-1] if cur.is_symlink() else None
+            return None if name == EMPTY else name
         rc, out = self.aptly("publish", "show", p["codename"], self.prefix(kind, p["distro"]),
                              mutating=False, quiet=True)
         m = re.search(r"main:\s+(\S+)", out) if rc == 0 else None
-        return m.group(1) if m else None
+        return m.group(1) if m and not m.group(1).startswith(f"{EMPTY}-") else None
+
+    def publish_empty(self, p, kind=TEST):
+        """Leeren Stand veröffentlichen: Repo 1 enthält nach einer Freigabe nichts mehr für dieses
+        Betriebssystem. Die Paketquellen der Systeme bleiben gültig (signierte, leere Paketliste)."""
+        if self.dry:
+            self.log.info(dim(f"[DRY-RUN] {p['id']}: Repo {'1' if kind == TEST else '2'} ohne Stand"))
+            return True
+        if p["family"] == "apt":
+            name = f"{EMPTY}-{p['id']}"
+            prefix = self.prefix(kind, p["distro"])
+            with self._pub_lock:
+                if self.aptly("snapshot", "show", name, mutating=False, quiet=True)[0] != 0:
+                    if self.aptly("repo", "show", name, mutating=False, quiet=True)[0] != 0 and \
+                            self.aptly("repo", "create", f"-distribution={p['codename']}", "-component=main", name,
+                                       quiet=True)[0]:
+                        return False
+                    if self.aptly("snapshot", "create", name, "from", "repo", name, quiet=True)[0]:
+                        return False
+                if (prefix, p["codename"]) in self.published():
+                    rc, _ = self.aptly("publish", "switch", *self._gpg(kind), p["codename"], prefix, name, quiet=True)
+                else:
+                    rc, _ = self.aptly("publish", "snapshot", *self._gpg(kind), "-architectures=amd64",
+                                       f"-distribution={p['codename']}", "-component=main", name, prefix, quiet=True)
+            if rc:
+                self.log.err(f"{p['id']}: leerer Stand konnte nicht veröffentlicht werden")
+            ok = rc == 0
+        else:
+            d = self.pub(kind) / "rpm" / p["id"] / "snapshots" / EMPTY
+            names = [r["name"] for r in p.get("repos", []) if r.get("enabled", True)] or ["leer"]
+            for n in names:
+                rd = d / n
+                if not (rd / "repodata" / "repomd.xml").exists():
+                    rd.mkdir(parents=True, exist_ok=True)
+                    if not shutil.which("createrepo_c") or run(["createrepo_c", "-q", str(rd)], self.log)[0]:
+                        self.log.err(f"{p['id']}: leeres Repo konnte nicht angelegt werden (createrepo_c?)")
+                        return False
+            if not self._sign_repomd(d, kind):
+                return False
+            ok = self._rpm_switch(p, EMPTY, kind)
+        self.remember_snapshots()
+        return ok
 
     def publish_os(self, p, snap, kind):
-        """Einen Stand im Test- oder Freigabe-Repo veroeffentlichen."""
+        """Einen Stand im Test- oder Freigabe-Repo veröffentlichen."""
         if p["family"] == "apt":
             return self.publish_snapshot(p, snap, kind)
         if kind == PROD and not self.dry:
@@ -379,16 +423,16 @@ class Repo:
         return self._rpm_switch(p, snap, kind)
 
     def rollback(self, p, snap):
-        """Freigabe-Repo auf einen frueheren Stand setzen."""
-        self.log.info(f"{p['id']}: veroeffentliche Stand {snap} im Freigabe-Repo")
+        """Freigabe-Repo auf einen früheren Stand setzen."""
+        self.log.info(f"{p['id']}: veröffentliche Stand {snap} im Freigabe-Repo")
         ok = self.publish_os(p, snap, PROD)
         self.remember_snapshots()
         return ok
 
     def drop_os_snapshot(self, p, snap, kind):
-        """Einen Stand loeschen. apt: nur wenn er in keinem Repo mehr veroeffentlicht ist (aptly teilt Staende)."""
+        """Einen Stand löschen. apt: nur wenn er in keinem Repo mehr veröffentlicht ist (aptly teilt Stände)."""
         if self.dry:
-            self.log.info(dim(f"[DRY-RUN] {p['id']}: Stand {snap} ({kind}) loeschen"))
+            self.log.info(dim(f"[DRY-RUN] {p['id']}: Stand {snap} ({kind}) löschen"))
             return True
         if p["family"] != "apt":
             if snap == self.current_snapshot(p, kind):
@@ -408,7 +452,7 @@ class Repo:
         return True
 
     def cleanup_snapshots(self, p, keep=None):
-        """Alte Staende nach den Aufbewahrungsregeln beider Repos entfernen (siehe release.cleanup)."""
+        """Alte Stände nach den Aufbewahrungsregeln beider Repos entfernen (siehe release.cleanup)."""
         from .release import Releases
         return Releases(self).cleanup_os(p)
 
@@ -419,8 +463,8 @@ class Repo:
         return base, pub
 
     def _sign_repomd(self, snapdir, kind):
-        """repomd.xml jedes Repos in einem Stand mit dem Schluessel des Repos signieren (repomd.xml.asc).
-        Die Datei ist per Hardlink mit anderen Staenden geteilt – darum vorher die Verknuepfung loesen."""
+        """repomd.xml jedes Repos in einem Stand mit dem Schlüssel des Repos signieren (repomd.xml.asc).
+        Die Datei ist per Hardlink mit anderen Ständen geteilt – darum vorher die Verknüpfung lösen."""
         if self.dry or not keys.fpr(self.cfg, kind):
             return True
         ok = True
@@ -434,10 +478,10 @@ class Repo:
     def sync_rpm(self, p):
         repos = [r for r in p.get("repos", []) if r.get("enabled", True) and r.get("url")]
         if not repos:
-            self.log.err(f"{p['id']}: keine Repo-URLs – im Menue Repository -> Betriebssysteme eintragen. {p.get('note', '')}")
+            self.log.err(f"{p['id']}: keine Repo-URLs – im Menü 5 -> 1 -> 7 (Betriebssysteme) eintragen. {p.get('note', '')}")
             return False
         if not shutil.which("dnf") and not self.dry:
-            self.log.err("dnf fehlt auf dem Update-Server – Menue 9 -> 2 (RPM-Werkzeuge installieren)")
+            self.log.err("dnf fehlt auf dem Update-Server – Menü 5 -> 5 -> 2 (RPM-Werkzeuge installieren)")
             return False
         base, pub = self._rpm_paths(p)
         conf = base / "dnf.conf"
@@ -469,14 +513,16 @@ class Repo:
                 return False
         ok, _ = self.verify_rpm_mirror(p, [base / r["name"] for r in repos])
         if not ok:
-            self.log.err(f"{p['id']}: neuer Stand wird NICHT veroeffentlicht – der bisherige bleibt aktiv")
+            self.log.err(f"{p['id']}: neuer Stand wird NICHT veröffentlicht – der bisherige bleibt aktiv")
             return False
         ts = stamp()
-        cur = self.current_snapshot(p, TEST)
+        cur, cur_dir = self.current_snapshot(p, TEST), pub
+        if not cur:                                    # Repo 1 leer: mit dem freigegebenen Stand vergleichen
+            cur, cur_dir = self.current_snapshot(p, PROD), self.pub(PROD) / "rpm" / p["id"]
         if cur and not self.dry:
             def listing(root):
                 return {(str(f.relative_to(root)), f.stat().st_size) for f in Path(root).rglob("*.rpm")}
-            if listing(pub / "snapshots" / cur) == {(str(Path(r["name"]) / f.relative_to(base / r["name"])),
+            if listing(cur_dir / "snapshots" / cur) == {(str(Path(r["name"]) / f.relative_to(base / r["name"])),
                                                      f.stat().st_size) for r in repos
                                                     for f in (base / r["name"]).rglob("*.rpm")}:
                 self.log.ok(f"{p['id']}: keine neuen Pakete – Stand {cur} bleibt")
@@ -499,24 +545,24 @@ class Repo:
         return True
 
     def verify_rpm_mirror(self, p, dirs, full=False, cache_name=None):
-        """Jedes rpm-Paket gegen die Schluessel des Herstellers pruefen. Liefert (ok, anzahl_abgelehnt).
+        """Jedes rpm-Paket gegen die Schlüssel des Herstellers prüfen. Liefert (ok, anzahl_abgelehnt).
 
-        Bereits gepruefte, unveraenderte Dateien (Name, Groesse, Zeit) werden uebersprungen; spaetestens nach
-        'repo.full_verify_days' Tagen und mit full=True wird alles erneut geprueft. Ungueltige Pakete werden
+        Bereits geprüfte, unveränderte Dateien (Name, Größe, Zeit) werden übersprungen; spätestens nach
+        'repo.full_verify_days' Tagen und mit full=True wird alles erneut geprüft. Ungültige Pakete werden
         aussortiert; der Spiegel gilt dann als fehlgeschlagen (fail closed).
         """
         from . import rpmsig
         if self.dry:
-            self.log.info(dim(f"[DRY-RUN] {p['id']}: Herstellersignaturen pruefen"))
+            self.log.info(dim(f"[DRY-RUN] {p['id']}: Herstellersignaturen prüfen"))
             return True, 0
         try:
             keys = rpmsig.ensure_keys(p, self.log)
             verifier = rpmsig.RpmVerifier(keys)
         except rpmsig.VendorKeyError as e:
-            self.log.err(f"{p['id']}: Signaturpruefung nicht moeglich – {e}")
+            self.log.err(f"{p['id']}: Signaturprüfung nicht möglich – {e}")
             if "unbekannter Fingerabdruck" in str(e):     # Schluessel einer bekannten Quelle hat sich geaendert
                 self.sig_failures.append({"time": now().isoformat(timespec="seconds"),
-                                          "what": f"Herstellerschluessel {p['id']}", "file": "-", "reason": str(e)})
+                                          "what": f"Herstellerschlüssel {p['id']}", "file": "-", "reason": str(e)})
             return False, 0
         cache_file = STATE_DIR / "sigcache" / f"{cache_name or p['id']}.json"
         try:
@@ -541,8 +587,8 @@ class Repo:
                 files[str(f)] = [st.st_size, st.st_mtime_ns]
                 if known.get(str(f)) != files[str(f)]:
                     todo.append(f)
-        self.log.info(f"  {p['id']}: pruefe {len(todo)} von {len(files)} Paketen gegen die Herstellersignatur"
-                      + (" (vollstaendig)" if full else ""))
+        self.log.info(f"  {p['id']}: prüfe {len(todo)} von {len(files)} Paketen gegen die Herstellersignatur"
+                      + (" (vollständig)" if full else ""))
         with verifier:
             res = verifier.check(todo) if todo else {}
         bad = [(f, txt) for f, (good, txt) in res.items() if not good]
@@ -554,13 +600,13 @@ class Repo:
         cache_file.write_text(json.dumps({"full": now().isoformat(timespec="seconds") if full else last_full,
                                           "ok": okmap}))
         if bad:
-            self.log.err(f"{p['id']}: {len(bad)} Paket(e) ohne gueltige Herstellersignatur aussortiert")
+            self.log.err(f"{p['id']}: {len(bad)} Paket(e) ohne gültige Herstellersignatur aussortiert")
             return False, len(bad)
-        self.log.ok(f"  {p['id']}: alle Pakete mit gueltiger Herstellersignatur")
+        self.log.ok(f"  {p['id']}: alle Pakete mit gültiger Herstellersignatur")
         return True, 0
 
     def verify_all(self):
-        """Alles pruefen (Befehl verify-repo): Checkmk-Pakete und die veroeffentlichten rpm-Staende.
+        """Alles prüfen (Befehl verify-repo): Checkmk-Pakete und die veröffentlichten rpm-Stände.
         Liefert die Anzahl der Probleme."""
         n = self.verify_store()
         bad = 1 if n < 0 else n
@@ -573,14 +619,14 @@ class Repo:
                     continue
                 self.log.step(f"rpm-Stand {p['id']} im {kind}-Repo ({self.current_snapshot(p, kind)})")
                 ok, n = self.verify_rpm_mirror(p, [cur.resolve()], full=True,
-                                               cache_name=f"{p['id']}-{kind}-veroeffentlicht")
+                                               cache_name=f"{p['id']}-{kind}-veröffentlicht")
                 bad += n if n else (0 if ok else 1)
                 if n:   # Spiegel-Dateien teilen sich die Daten mit dem Stand: beim naechsten Sync alles neu pruefen
                     (STATE_DIR / "sigcache" / f"{p['id']}.json").unlink(missing_ok=True)
         if bad:
-            self.log.err(f"{bad} Problem(e) bei der Signaturpruefung")
+            self.log.err(f"{bad} Problem(e) bei der Signaturprüfung")
         else:
-            self.log.ok("Alle geprueften Pakete haben eine gueltige Herstellersignatur")
+            self.log.ok("Alle geprüften Pakete haben eine gültige Herstellersignatur")
         return bad
 
     def _rpm_switch(self, p, ts, kind=TEST):
@@ -600,7 +646,7 @@ class Repo:
 
     # ============================================================ Schluessel
     def export_key(self, kind=PROD):
-        """Oeffentlichen Schluessel eines Repos nach <repo>/repo-key.asc schreiben (und zurueckgeben)."""
+        """Öffentlichen Schlüssel eines Repos nach <repo>/repo-key.asc schreiben (und zurückgeben)."""
         if self.dry:
             return None
         out = keys.export(self.cfg, [kind])
@@ -635,12 +681,12 @@ class Repo:
             self._sig_memo[key] = res
 
     def verify_checkmk_file(self, path):
-        """Signatur eines Checkmk-Pakets pruefen. Liefert (ok, Fingerabdruck | Fehlertext).
+        """Signatur eines Checkmk-Pakets prüfen. Liefert (ok, Fingerabdruck | Fehlertext).
 
-        Pflicht und nicht abschaltbar. Ist die Pruefung gerade nicht moeglich (gpg/rpmkeys fehlt, Schluessel
-        nicht ladbar), wird SigUnavailable ausgeloest: Dann wird nichts uebernommen oder ausgerollt, aber auch
-        nichts aussortiert. Das Ergebnis wird nur innerhalb eines Laufs gemerkt (gleiche Datei, Groesse und
-        Aenderungszeit); jeder neue Lauf prueft wieder.
+        Pflicht und nicht abschaltbar. Ist die Prüfung gerade nicht möglich (gpg/rpmkeys fehlt, Schlüssel
+        nicht ladbar), wird SigUnavailable ausgelöst: Dann wird nichts übernommen oder ausgerollt, aber auch
+        nichts aussortiert. Das Ergebnis wird nur innerhalb eines Laufs gemerkt (gleiche Datei, Größe und
+        Änderungszeit); jeder neue Lauf prüft wieder.
         """
         from .cmksig import KeyMismatch, SigError, SigUnavailable
         try:
@@ -663,22 +709,22 @@ class Repo:
         except SigError as e:
             res = (False, str(e))
         except Exception as e:          # beschaedigtes Archiv o. ae. – im Zweifel ungueltig
-            res = (False, f"Paket nicht pruefbar ({e})")
+            res = (False, f"Paket nicht prüfbar ({e})")
         with self._sig_lock:
             self._sig_memo[key] = res
         return res
 
     def _verify_or_none(self, path, ctx):
-        """Wie verify_checkmk_file, aber 'Pruefung nicht moeglich' -> None (mit Fehlermeldung)."""
+        """Wie verify_checkmk_file, aber 'Prüfung nicht möglich' -> None (mit Fehlermeldung)."""
         from .cmksig import SigUnavailable
         try:
             return self.verify_checkmk_file(path)
         except SigUnavailable as e:
-            self.log.err(f"  Signaturpruefung nicht moeglich ({ctx}): {e} – nichts uebernommen/ausgerollt")
+            self.log.err(f"  Signaturprüfung nicht möglich ({ctx}): {e} – nichts übernommen/ausgerollt")
             return None
 
     def reject(self, path, reason, what):
-        """Datei ohne gueltige Signatur aussortieren (nach quarantaene/abgelehnt) und fuer die Meldung merken."""
+        """Datei ohne gültige Signatur aussortieren (nach quarantaene/abgelehnt) und für die Meldung merken."""
         path = Path(path)
         self.log.err(f"  SIGNATUR UNGUELTIG – {what}: {reason}")
         self.sig_failures.append({"time": now().isoformat(timespec="seconds"), "what": what,
@@ -696,10 +742,10 @@ class Repo:
                 f.unlink(missing_ok=True)
         except OSError as e:
             path.unlink(missing_ok=True)
-            self.log.warn(f"  konnte nicht aufbewahrt werden ({e}) – geloescht")
+            self.log.warn(f"  konnte nicht aufbewahrt werden ({e}) – gelöscht")
 
     def published_checkmk_files(self, p, kind=PROD):
-        """Veroeffentlichte Checkmk-Pakete eines Profils in einem Repo – genau die Dateien, die die Systeme laden."""
+        """Veröffentlichte Checkmk-Pakete eines Profils in einem Repo – genau die Dateien, die die Systeme laden."""
         if p["family"] == "apt":
             pool = self.pub(kind) / "checkmk" / "pool"
             return sorted(pool.rglob(f"check-mk-*_0.{p['cmk_tag']}_amd64.deb")) if pool.exists() else []
@@ -707,8 +753,8 @@ class Repo:
         return sorted(f for f in d.glob("check-mk-*.rpm") if RPM_RE.match(f.name)) if d.exists() else []
 
     def withdraw_checkmk(self, p, name, kind=None):
-        """Paket aus den veroeffentlichten Repos eines Profils nehmen und danach neu abgleichen
-        (ist die Datei in der Ablage gueltig, wird sie frisch aufgenommen; die Ablage bleibt unberuehrt)."""
+        """Paket aus den veröffentlichten Repos eines Profils nehmen und danach neu abgleichen
+        (ist die Datei in der Ablage gültig, wird sie frisch aufgenommen; die Ablage bleibt unberührt)."""
         m = (DEB_RE if p["family"] == "apt" else RPM_RE).match(name.removesuffix(".part"))
         if not m:
             return False
@@ -730,9 +776,9 @@ class Repo:
         return ok
 
     def verify_store(self):
-        """Bestand pruefen: Ablage und veroeffentlichte Kopien aller Checkmk-Pakete.
-        Ungueltige Dateien werden aussortiert und aus dem Repo genommen.
-        Liefert die Anzahl aussortierter Dateien, -1 wenn die Pruefung nicht moeglich war."""
+        """Bestand prüfen: Ablage und veröffentlichte Kopien aller Checkmk-Pakete.
+        Ungültige Dateien werden aussortiert und aus dem Repo genommen.
+        Liefert die Anzahl aussortierter Dateien, -1 wenn die Prüfung nicht möglich war."""
         from .cmksig import SigUnavailable
         bad = 0
         if not any(self.checkmk_files(p) or self.published_checkmk_files(p, TEST) or self.published_checkmk_files(p, PROD)
@@ -742,7 +788,7 @@ class Repo:
         try:
             self._verifier().ensure_key(DL_BASE)
         except SigUnavailable as e:
-            self.log.err(f"Signaturpruefung der Checkmk-Pakete nicht moeglich: {e}")
+            self.log.err(f"Signaturprüfung der Checkmk-Pakete nicht möglich: {e}")
             return -1
         for p in self.cfg["os_profiles"].values():
             for d in self.checkmk_files(p):
@@ -761,37 +807,43 @@ class Repo:
                     ok, info = res
                     if not ok:
                         bad += 1
-                        self.log.err(f"  SIGNATUR UNGUELTIG – veroeffentlichte Kopie {f.name} ({p['id']}, {kind}): {info}")
+                        self.log.err(f"  SIGNATUR UNGUELTIG – veröffentlichte Kopie {f.name} ({p['id']}, {kind}): {info}")
                         self.sig_failures.append({"time": now().isoformat(timespec="seconds"),
-                                                  "what": f"veroeffentlichte Kopie ({p['id']}, {kind}-Repo)",
+                                                  "what": f"veröffentlichte Kopie ({p['id']}, {kind}-Repo)",
                                                   "file": f.name, "reason": info})
                         self.withdraw_checkmk(p, f.name, kind)
         n = sum(len(self.checkmk_files(p)) for p in self.cfg["os_profiles"].values())
         if bad:
-            self.log.err(f"Checkmk-Pakete: {bad} ohne gueltige Signatur – aussortiert und aus dem Repo genommen")
+            self.log.err(f"Checkmk-Pakete: {bad} ohne gültige Signatur – aussortiert und aus dem Repo genommen")
         else:
-            self.log.ok(f"Checkmk-Pakete: alle {n} mit gueltiger Signatur von Checkmk")
+            self.log.ok(f"Checkmk-Pakete: alle {n} mit gültiger Signatur von Checkmk")
         return bad
 
     def verify_for_rollout(self, p, edition, ver, kind=PROD):
-        """Unmittelbar vor dem Ausrollen: die veroeffentlichte Datei erneut gegen die Signatur pruefen."""
-        files = [f for f in self.published_checkmk_files(p, kind)
-                 if (m := (DEB_RE if p["family"] == "apt" else RPM_RE).match(f.name)) and m[1] == edition and m[2] == ver]
+        """Unmittelbar vor dem Ausrollen: die veröffentlichte Datei erneut gegen die Signatur prüfen.
+        Labor und Kanal Sofort (kind=TEST) bekommen Repo 1 und Repo 2 – die Datei kann in beiden liegen."""
+        def find(k):
+            return [f for f in self.published_checkmk_files(p, k)
+                    if (m := (DEB_RE if p["family"] == "apt" else RPM_RE).match(f.name)) and m[1] == edition
+                    and m[2] == ver]
+        files = find(kind)
+        if not files and kind == TEST:
+            files, kind = find(PROD), PROD
         if not files and p["family"] == "apt":
             # apt: Liegt die veroeffentlichte Datei woanders als erwartet, die Ablage pruefen. Die Systeme pruefen
             # ohnehin die Pruefsumme aus der signierten Release-Datei, die beim Aufnehmen der Datei entstand.
             files = [d["file"] for d in self.checkmk_files(p) if d["edition"] == edition and d["version"] == ver]
             if files:
-                self.log.warn(f"  {p['id']}: veroeffentlichte Datei von {ver} nicht gefunden – pruefe die Ablage")
+                self.log.warn(f"  {p['id']}: veröffentlichte Datei von {ver} nicht gefunden – prüfe die Ablage")
         if not files:
             if self.dry:
                 return True, ""
-            return False, (f"check-mk-{edition}-{ver} ist fuer {p['id']} nicht im "
-                           f"{'Freigabe' if kind == PROD else 'Test'}-Repo")
+            return False, (f"check-mk-{edition}-{ver} ist für {p['id']} nicht im "
+                           f"{'Freigabe-Repo (Repo 2)' if kind == PROD else 'Test-Repo (Repo 1) oder Freigabe-Repo'}")
         for f in files:
             res = self._verify_or_none(f, f.name)
             if res is None:
-                return False, f"Signaturpruefung von {f.name} nicht moeglich – nicht ausgerollt"
+                return False, f"Signaturprüfung von {f.name} nicht möglich – nicht ausgerollt"
             ok, info = res
             if not ok:
                 self.log.err(f"  SIGNATUR UNGUELTIG – {f.name} vor dem Ausrollen: {info}")
@@ -799,12 +851,12 @@ class Repo:
                                           "what": f"vor dem Ausrollen ({p['id']}, {kind}-Repo)", "file": f.name,
                                           "reason": info})
                 self.withdraw_checkmk(p, f.name, kind)
-                return False, f"Signaturpruefung von {f.name} fehlgeschlagen ({info}) – nicht ausgerollt"
+                return False, f"Signaturprüfung von {f.name} fehlgeschlagen ({info}) – nicht ausgerollt"
         return True, ""
 
     def import_checkmk(self, path, profile_id=None, target=TEST, comment=""):
-        """Ein Checkmk-Paket von Hand aufnehmen (z. B. vom Kundenportal geladen) – nur mit gueltiger Signatur.
-        target=TEST: ins Test-Repo. target=PROD: selbst getestet -> zusaetzlich direkt freigeben (Freigabe-Repo)."""
+        """Ein Checkmk-Paket von Hand aufnehmen (z. B. vom Kundenportal geladen) – nur mit gültiger Signatur.
+        target=TEST: ins Test-Repo. target=PROD: selbst getestet -> zusätzlich direkt freigeben (Freigabe-Repo)."""
         src = Path(path)
         if not src.is_file():
             self.log.err(f"Datei nicht gefunden: {src}")
@@ -836,11 +888,11 @@ class Repo:
             if not self.dry:
                 self.reject(part, info, f"Import {name}")
             else:
-                self.log.err(f"  Signatur ungueltig: {info}")
+                self.log.err(f"  Signatur ungültig: {info}")
             return False
-        self.log.ok(f"  Signatur von Checkmk geprueft (Schluessel {info[-16:]})")
+        self.log.ok(f"  Signatur von Checkmk geprüft (Schlüssel {info[-16:]})")
         if self.dry:
-            self.log.info(dim(f"[DRY-RUN] {name} fuer {', '.join(p['id'] for p in profs)} aufnehmen"))
+            self.log.info(dim(f"[DRY-RUN] {name} für {', '.join(p['id'] for p in profs)} aufnehmen"))
             return True
         good = True
         for p in profs:
@@ -848,7 +900,7 @@ class Repo:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(part, dest)
             if self.add_package(p, dest):
-                self.log.ok(f"  {name} fuer {p['id']} im Test-Repo veroeffentlicht")
+                self.log.ok(f"  {name} für {p['id']} im Test-Repo veröffentlicht")
             else:
                 good = False
         part.unlink(missing_ok=True)
@@ -862,7 +914,7 @@ class Repo:
         return good
 
     def checkmk_public_key(self):
-        """Oeffentlicher Signaturschluessel von Checkmk (armored) – fuer die Vorbereitung der rpm-Systeme."""
+        """Öffentlicher Signaturschlüssel von Checkmk (armored) – für die Vorbereitung der rpm-Systeme."""
         v = self._verifier()
         v.ensure_key(DL_BASE)
         return v.export_armored()
@@ -893,12 +945,13 @@ class Repo:
         return self.pub(kind) / "rpm" / p["id"] / "checkmk"
 
     def _wanted_checkmk(self, p, kind):
-        """Dateien der Ablage, die in ein Repo gehoeren: Test = alle, Freigabe = nur freigegebene Versionen."""
+        """Dateien der Ablage, die in ein Repo gehören.
+        Repo 1 (Test): nur, was noch nicht freigegeben ist (neu, im Test, getestet). Repo 2 (Freigabe): nur
+        freigegebene Versionen. Eine Version liegt also nie in beiden Repos."""
         files = self.checkmk_files(p)
-        from .release import released_set, test_removed
+        from .release import in_repo1, released_set
         if kind == TEST:
-            gone = test_removed(p["id"])
-            return [d for d in files if (d["edition"], d["version"]) not in gone]
+            return [d for d in files if in_repo1(d["edition"], d["version"])]
         rel = released_set(p["id"])
         return [d for d in files if (d["edition"], d["version"]) in rel]
 
@@ -912,10 +965,10 @@ class Repo:
         return pk
 
     def ensure_checkmk_repo(self, p, kind=None):
-        """Checkmk-Repo eines Profils abgleichen und veroeffentlichen (auch leer). kind=None: beide Repos.
+        """Checkmk-Repo eines Profils abgleichen und veröffentlichen (auch leer). kind=None: beide Repos.
 
         Test-Repo: alle Pakete der Ablage. Freigabe-Repo: nur freigegebene Versionen. Jede Datei wird vor dem
-        Aufnehmen gegen die Signatur von Checkmk geprueft.
+        Aufnehmen gegen die Signatur von Checkmk geprüft.
         """
         if kind is None:
             a = self.ensure_checkmk_repo(p, TEST)
@@ -984,7 +1037,7 @@ class Repo:
         return True
 
     def checkmk_files(self, p):
-        """Checkmk-Pakete in der Ablage (geprueft) – Grundlage beider Repos."""
+        """Checkmk-Pakete in der Ablage (geprüft) – Grundlage beider Repos."""
         res = []
         for f in (self.cmk_dir / p["id"]).glob("check-mk-*"):
             m = (DEB_RE if p["family"] == "apt" else RPM_RE).match(f.name)
@@ -993,10 +1046,16 @@ class Repo:
         return sorted(res, key=lambda d: vparse(d["version"]))
 
     def repo_versions(self, p, kind=PROD):
-        """Versionen der eingestellten Edition, die ein System dieses Betriebssystems bekommen kann.
-        Freigabe-Repo: nur freigegebene; Test-Repo: alles in der Ablage."""
+        """Versionen der eingestellten Edition in einem Repo (Repo 1 = noch nicht freigegeben, Repo 2 = freigegeben)."""
         ed = self.cfg["checkmk"]["edition"]
         return [d["version"] for d in self._wanted_checkmk(p, kind) if d["edition"] == ed]
+
+    def available_versions(self, p, kind=PROD):
+        """Was ein System bekommen kann: Kanal Freigabe nur Repo 2, Labor und Kanal Sofort Repo 2 und Repo 1."""
+        vs = set(self.repo_versions(p, PROD))
+        if kind == TEST:
+            vs |= set(self.repo_versions(p, TEST))
+        return sorted(vs, key=lambda v: vparse(v) or (0,))
 
     def all_versions(self, kind=PROD):
         vs = set()
@@ -1016,12 +1075,12 @@ class Repo:
     # ------------------------------------------------------------ Download
     # ============================================================ Checkmk-Pakete: Nutzung und Bereinigung
     def checkmk_usage(self):
-        """Alle Checkmk-Pakete im Repo mit Nutzung und Loesch-Empfehlung.
+        """Alle Checkmk-Pakete im Repo mit Nutzung und Lösch-Empfehlung.
 
         Ein Paket gilt als entbehrlich, wenn es keine Site mehr braucht:
           - andere Edition als eingestellt und von keiner Site genutzt, oder
           - alle Sites auf diesem Betriebssystem laufen bereits auf einer neueren Version und
-            die Version ist aelter als die des Masters (die bleibt fuer neue Kunden im Repo).
+            die Version ist älter als die des Masters (die bleibt für neue Kunden im Repo).
         Ist von einem System mit Site die Version unbekannt, wird auf dessen OS nichts als entbehrlich markiert.
         """
         inv = inventory()
@@ -1033,8 +1092,8 @@ class Repo:
             systems.append(dict(m, role="master"))
         master_base = vbase((inv.get(m.get("name"), {}) or {}).get("checkmk") or "")
         unknown_profile = [s["name"] for s in systems if s.get("site") and not (inv.get(s["name"]) or {}).get("profile")]
-        from .release import data as _rd, released_set, test_removed
-        rel_data, gone = _rd()["checkmk"], test_removed(None)
+        from .release import data as _rd, in_repo1, released_set
+        rel_data = _rd()["checkmk"]
         released = {pid: released_set(pid) for pid in self.cfg["os_profiles"]}
         out = []
         for p in self.cfg["os_profiles"].values():
@@ -1054,26 +1113,26 @@ class Repo:
                 elif any(not sv for _, sv, _ in sites):
                     reason = "Checkmk-Version unbekannt bei: " + ", ".join(n for n, sv, _ in sites if not sv)
                 elif e != ed and master_base and vparse(v) < vparse(master_base):
-                    removable, reason = True, f"Edition {e}, von keiner Site genutzt und aelter als der Master"
+                    removable, reason = True, f"Edition {e}, von keiner Site genutzt und älter als der Master"
                 elif e != ed:
-                    reason = f"andere Edition ({e}) – bleibt fuer einen Editionswechsel"
+                    reason = f"andere Edition ({e}) – bleibt für einen Editionswechsel"
                 elif master_base and vparse(v) >= vparse(master_base):
-                    reason = ("Version des Masters (bleibt fuer neue Kunden)" if v == master_base
+                    reason = ("Version des Masters (bleibt für neue Kunden)" if v == master_base
                               else "neuer als der Master (Update steht an)")
                 elif not master_base:
                     reason = "Version des Masters unbekannt"
                 elif any(vparse(sv) <= vparse(v) for _, sv, _ in sites):
-                    reason = "wird noch fuer ein Update gebraucht"
+                    reason = "wird noch für ein Update gebraucht"
                 else:
                     removable = True
-                    reason = ("alle Sites auf neuerer Version" if sites else "aelter als der Master, keine Site auf diesem OS")
+                    reason = ("alle Sites auf neuerer Version" if sites else "älter als der Master, keine Site auf diesem OS")
                 f = d["file"]
                 rel_e = rel_data.get(f"{e}:{v}") or {}
                 out.append({"profile": p["id"], "label": p.get("label", p["id"]), "edition": e, "version": v,
                             "file": f.name, "size": f.stat().st_size if f.exists() else 0,
                             "used_by": users, "removable": removable, "reason": reason,
                             "status": rel_e.get("status", "neu"),
-                            "in_test": (e, v) not in gone, "in_freigabe": (e, v) in released.get(p["id"], set())})
+                            "in_test": in_repo1(e, v), "in_freigabe": (e, v) in released.get(p["id"], set())})
         return sorted(out, key=lambda x: (x["profile"], vparse(x["version"]), x["edition"]))
 
     def delete_checkmk(self, p, edition, ver):
@@ -1084,7 +1143,7 @@ class Repo:
             return False
         self.log.info(f"{p['id']}: entferne check-mk-{edition}-{ver}")
         if self.dry:
-            self.log.info(dim(f"[DRY-RUN] {', '.join(f.name for f in files)} loeschen"))
+            self.log.info(dim(f"[DRY-RUN] {', '.join(f.name for f in files)} löschen"))
             return True
         for f in files:
             f.unlink(missing_ok=True)
@@ -1145,7 +1204,7 @@ class Repo:
                    for p in self.profiles())
 
     def find_file(self, ver, p):
-        """Dateiname des Pakets fuer dieses OS – oder None, wenn Checkmk es fuer das OS nicht gibt."""
+        """Dateiname des Pakets für dieses OS – oder None, wenn Checkmk es für das OS nicht gibt."""
         ed = self.cfg["checkmk"]["edition"]
         idx = self._index(ver)
         if idx:
@@ -1186,7 +1245,7 @@ class Repo:
         return res
 
     def download(self, ver, name, p):
-        """Paket in die Quarantaene laden, Signatur pruefen, erst dann in die Ablage uebernehmen."""
+        """Paket in die Quarantäne laden, Signatur prüfen, erst dann in die Ablage übernehmen."""
         dest = self.cmk_dir / p["id"] / name
         if dest.exists():
             res = self._verify_or_none(dest, name)
@@ -1230,7 +1289,7 @@ class Repo:
             return None
         shutil.move(str(part), str(dest))
         self._remember(dest, (True, info))
-        self.log.ok(f"  fertig, Signatur von Checkmk geprueft (Schluessel {info[-16:]})")
+        self.log.ok(f"  fertig, Signatur von Checkmk geprüft (Schlüssel {info[-16:]})")
         return dest
 
     def add_package(self, p, path):
@@ -1247,13 +1306,14 @@ class Repo:
         return self.ensure_checkmk_repo(p)          # Test-Repo; Freigabe-Repo nur, wenn schon freigegeben
 
     def fetch_version(self, ver, profiles=None):
-        """Version fuer alle (bzw. die angegebenen) Betriebssysteme laden und veroeffentlichen.
+        """Version für alle (bzw. die angegebenen) Betriebssysteme laden und veröffentlichen.
         Liefert {profil: 'ok' | 'fehlt' | 'fehler'}."""
         res = {}
         for p in profiles or self.profiles():
             self.ensure_checkmk_repo(p)              # legt Repos an bzw. uebernimmt alte Struktur
-            if self.in_repo(p, ver, TEST):
-                self.log.info(f"  {ver} fuer {p['id']}: bereits im Repo")
+            ed = self.cfg["checkmk"]["edition"]
+            if any(d["edition"] == ed and d["version"] == ver for d in self.checkmk_files(p)):
+                self.log.info(f"  {ver} für {p['id']}: bereits vorhanden")
                 res[p["id"]] = "ok"
                 continue
             try:
@@ -1263,14 +1323,14 @@ class Repo:
                 res[p["id"]] = "fehler"
                 continue
             if not name:
-                self.log.warn(f"  Checkmk {ver} gibt es nicht fuer {p['label']} ({p['cmk_tag']})")
+                self.log.warn(f"  Checkmk {ver} gibt es nicht für {p['label']} ({p['cmk_tag']})")
                 res[p["id"]] = "fehlt"
                 continue
             path = self.download(ver, name, p)
             if self.dry:
                 res[p["id"]] = "ok"
             elif path and self.add_package(p, path):
-                self.log.ok(f"  {ver} fuer {p['id']} im Test-Repo veroeffentlicht")
+                self.log.ok(f"  {ver} für {p['id']} im Test-Repo veröffentlicht")
                 res[p["id"]] = "ok"
             else:
                 res[p["id"]] = "fehler"
@@ -1282,7 +1342,7 @@ class Repo:
         res = {"current": master_version, "patch": None, "majors": [], "unsupported": {}}
         base = vbase(master_version or "")
         if not base:
-            self.log.warn("Checkmk-Version des Masters unbekannt – Pruefung uebersprungen")
+            self.log.warn("Checkmk-Version des Masters unbekannt – Prüfung übersprungen")
             return res
         self.log.info(f"Suche neue Checkmk-Versionen (Master: {base}, Edition {ck['edition']})")
         try:
