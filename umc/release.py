@@ -27,7 +27,7 @@ from .config import release_policy
 from .keys import PROD, TEST
 
 STATUS = {
-    "neu": "neu im Test-Repo", "im_test": "im Labortest", "test_ok": "Test bestanden",
+    "neu": "neu in Repo 1", "im_test": "im Labortest", "test_ok": "Test bestanden",
     "test_fehler": "Test fehlgeschlagen", "freigegeben": "freigegeben", "zurueckgezogen": "zurückgezogen",
     "ersetzt": "durch neueren Stand ersetzt", "archiviert": "aus dem Freigabe-Repo entfernt (Aufbewahrung)",
     "geloescht": "gelöscht",
@@ -951,10 +951,18 @@ def short_status(e):
     s = STATUS.get(e.get("status"), e.get("status") or "?")
     if e.get("status") == "freigegeben" and e.get("release"):
         r = e["release"]
-        s += f" {r.get('time', '')[:10]} ({MODE_TEXT.get(r.get('mode'), r.get('mode'))}, {r.get('by')})"
+        by = r.get("by")
+        s += f" {_de_date(r.get('time'))} · {MODE_TEXT.get(r.get('mode'), r.get('mode'))}" + \
+            (f" · {by}" if by and by != "automatisch" else "")
     elif e.get("test") and e.get("status") in ("test_ok", "test_fehler"):
-        s += f" {e['test'].get('time', '')[:10]}"
+        s += f" {_de_date(e['test'].get('time'))}"
     return s
+
+
+def _de_date(iso):
+    """'2026-12-15T07:25:00' -> '15.12.2026'"""
+    d = (iso or "")[:10]
+    return f"{d[8:10]}.{d[5:7]}.{d[0:4]}" if len(d) == 10 and d[4] == "-" else d
 
 
 def summary_text(e):

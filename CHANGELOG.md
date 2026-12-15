@@ -1,5 +1,53 @@
 # Änderungen
 
+## 0.5.1
+
+Bedienung überarbeitet – Terminal und Weboberfläche sollen auch beim ersten Mal ohne Handbuch verständlich sein.
+Dazu eine klarere Aufteilung der beiden Repos.
+
+**Repo 1 und Repo 2**
+
+- **Repo 1 (Test) enthält nur noch Ungetestetes.** Mit der Freigabe wandert eine Checkmk-Version bzw. ein OS-Stand
+  nach Repo 2 und wird in Repo 1 entfernt (gilt dann als getestet). Gibt es für ein Betriebssystem nichts Neues,
+  ist Repo 1 dafür leer (signierter, leerer Stand – die Paketquellen der Systeme bleiben gültig).
+  Beim ersten Lauf nach dem Update wird Repo 1 einmalig aufgeräumt; Repo 2 bleibt unverändert.
+- **Labor-Systeme und Kanal „auch Ungetestetes“ bekommen beide Repos**: Repo 2 über `127.0.0.1:3142`, Repo 1 über
+  den neuen Tunnel-Port `127.0.0.1:3143` (Einstellung `repo.test_tunnel_port`). Diese Systeme **einmal neu
+  vorbereiten** – die Vorprüfung meldet sonst „Repo 1 fehlt in den Paketquellen“.
+- **Erster Stand**: Hat ein Betriebssystem noch keinen Stand in Repo 2, wird der erste Stand automatisch übernommen.
+- Labortest: Ausgangsstand aus Repo 2, getestet wird der Stand aus Repo 1; danach wird Repo 1 genau wie vorher
+  zurückgestellt (auch leer).
+- Aufräumen: eine Checkmk-Version, die in keinem Repo mehr liegt (auch zurückgezogene), wird aus der Ablage gelöscht.
+
+**Terminal**
+
+- **Hauptmenü nach Aufgaben**: 1 Übersicht · f Freigaben · 2 Systeme · 3 Updates jetzt · 4 Zeitplan ·
+  5 Einstellungen · 6 Logs. Ganz oben **„Wartet auf dich“** (offene Freigaben, fehlgeschlagene Tests, Einrichtung,
+  neue OS-Major-Versionen – jeweils mit dem Menü, in dem es weitergeht) und das nächste Wartungsfenster.
+- **Menü f Freigaben**: Repo 1 und Repo 2 untereinander, je Eintrag Status und nächster Schritt in einem Satz;
+  1 Freigeben · 2 Labortest · 3 Testergebnis · 4 Zurückziehen · 5 Regeln · 6 Aufbewahrung ·
+  7 Labortest-Einstellungen · 8 ältere Stände/Verlauf · x Export/Import. Liegt etwas (vorübergehend) in beiden
+  Repos, steht es in beiden Listen mit Markierung.
+- **Menü 2 Systeme**: Master, Kunden und Labor-Systeme in einer Tabelle (Rolle, Adresse, OS, Checkmk, Kanal,
+  Verbindung); **n** Kunde, **l** Labor-System anlegen.
+- **Menü 5 Einstellungen** bündelt Repository & Spiegel, SSH, Benachrichtigungen, Weboberfläche, Update-Server und
+  Werkzeuge (Edition wechseln, Labormodus).
+- **Voreinstellungen für die Freigabe-Regeln** (Sicher · Automatisch nach Labortest · Alles von Hand · Ohne Test),
+  die Regeln im Detail bleiben einstellbar.
+- **?** in jedem Menü erklärt die Punkte; Menüpunkte mit kurzer Beschreibung.
+- Neue Befehle: `todo` (Was wartet auf dich?), `releases --alle` (auch ältere Stände und Verlauf).
+- Alle Texte mit Umlauten; Verweise auf Menüs überall an die neue Struktur angepasst.
+
+**Weboberfläche**
+
+- Navigation: Übersicht · Freigaben · Systeme · Läufe & Logs · Zeitplan · Einstellungen · Hilfe.
+- Übersicht: **„Wartet auf dich“** mit Sprung zu den Freigaben und dem nächsten Wartungsfenster.
+- Freigaben mit Reitern **Repo 1 & Repo 2** (beide Repos untereinander, Knöpfe je Eintrag), **Labor**,
+  **Export & Import**, **Regeln** (Voreinstellungen + Details).
+- **Systeme** zeigt Master, Kunden und Labor-Systeme zusammen; das Repository steht jetzt unter
+  **Einstellungen → Repository & Spiegel**.
+- Kanäle heißen „nur Freigegebenes“ und „auch Ungetestetes“.
+
 ## 0.5.0
 
 Etappe 4 – damit ist das Konzept Test-Repo/Freigabe-Repo komplett.

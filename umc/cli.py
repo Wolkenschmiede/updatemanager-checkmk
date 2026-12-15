@@ -212,6 +212,8 @@ def print_history(cfg):
     from .repo import Repo
     rel = Releases(Repo(cfg, _Log(echo=False)))
     ov = rel.overview()
+    from .overview import snapshots_now
+    now_snaps = snapshots_now(cfg, rel.repo)
     pol = ov["policy"]
     c = pol["checkmk"]
     print(f"Checkmk – Regel: {MODES.get(c['mode'], c['mode'])}, Wartezeit {c.get('wait_days', 0)} Tag(e)"
@@ -226,11 +228,11 @@ def print_history(cfg):
               + ("  [Major]" if e.get("major") else ""))
     for pid, lst in ov["os"].items():
         pp = pol.get(pid, {})
-        cur = ov["current"].get(pid, {})
+        cur = now_snaps.get(pid, {})
         print(f"\n{pid} – Regel: {MODES.get(pp.get('mode'), pp.get('mode'))}, Wartezeit {pp.get('wait_days', 0)} "
               f"Tag(e)" + ("" if pp.get("lab") else f", ohne Labor-System: {pp.get('ohne_labor')}"))
         print(f"  Repo 1: {fmt_snapshot(cur.get('test')) if cur.get('test') else 'leer'}   "
-              f"Repo 2: {fmt_snapshot(cur.get('freigabe'))}")
+              f"Repo 2: {fmt_snapshot(cur.get('freigabe')) if cur.get('freigabe') else 'noch kein Stand'}")
         for e in [e for e in lst if e.get("status") != "geloescht"][:15]:
             mark = ("R2" if e["snapshot"] == cur.get("freigabe") else "  ") + \
                 (" R1" if e["snapshot"] == cur.get("test") else "   ")

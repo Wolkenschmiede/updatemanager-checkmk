@@ -497,7 +497,7 @@ async function pageSystems() {
     tbody.replaceChildren(...rows.map(s => h("tr", { class: "click", onclick: () => { location.hash = `#/systems/${encodeURIComponent(s.name)}`; } },
       h("td", {}, led(s.status)),
       h("td", {}, h("b", { text: s.name }), h("div", { class: "small mute", text: (s.role === "master" ? "Master" : s.role === "labor" ? "Labor" : "Kunde")
-        + (s.channel === "sofort" ? " · Kanal Sofort" : "") })),
+        + (s.channel === "sofort" ? " · auch Ungetestetes" : "") })),
       h("td", { class: "mono", text: s.host }),
       h("td", {}, osCell(s.os)),
       h("td", {}, s.site ? h("span", { class: "mono", text: s.site }) : h("span", { class: "mute", text: "–" })),
@@ -608,7 +608,7 @@ async function pageSystem(name) {
     h("div", { class: "sys-head" },
       h("h1", {}, led(s.status), s.name),
       h("span", { class: `tag ${isM ? "amber" : isL ? "info" : ""}`, text: isM ? "Master" : isL ? "Labor" : "Kunde" }),
-      s.channel === "sofort" ? h("span", { class: "tag amber", text: "Kanal Sofort" }) : null,
+      s.channel === "sofort" ? h("span", { class: "tag amber", text: "auch Ungetestetes" }) : null,
       h("span", { class: "mute", text: STATUS[s.status] })), actions);
 
   const ck = s.checkmk;

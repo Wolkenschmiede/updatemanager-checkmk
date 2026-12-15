@@ -12,7 +12,8 @@ Betriebssystem, Version, offene Updates und Checkmk-Version und führt alles aus
 
 Die Satelliten brauchen kein Internet. Während eines Updates öffnet der
 Update-Server einen **SSH-Reverse-Tunnel**: Auf dem Satelliten ist das Repo dann
-unter `127.0.0.1:3142` erreichbar. Außerhalb eines Laufs gibt es diese Verbindung nicht.
+unter `127.0.0.1:3142` erreichbar (Labor-Systeme und Kanal „auch Ungetestetes“ zusätzlich Repo 1 unter
+`127.0.0.1:3143`). Außerhalb eines Laufs gibt es diese Verbindung nicht.
 
 ```
  Internet                  NOC                                  Kunde (ohne Internet)
@@ -54,6 +55,21 @@ Danach laufen die Updates automatisch. Was übersprungen wurde oder fehlschlug, 
 im Hauptmenü unter **e** (mit „Offene Schritte jetzt erledigen“), in der Weboberfläche oben auf der Übersicht
 und mit `updatemanager-checkmk checklist`.
 
+**Im Alltag** zeigt das Hauptmenü ganz oben, was auf dich wartet (Freigaben, fehlgeschlagene Tests, offene
+Einrichtung) und was im nächsten Wartungsfenster passiert – dasselbe steht in der Weboberfläche unter
+**Übersicht → Wartet auf dich** und mit `updatemanager-checkmk todo` im Terminal. Jede Zeile nennt das Menü, in dem
+es weitergeht. In jedem Menü erklärt **?** kurz, was die Punkte tun.
+
+| Hauptmenü | wofür |
+|---|---|
+| **1** Übersicht | alle Systeme, beide Repos, was als Nächstes passiert |
+| **f** Freigaben | Repo 1 (Test) → Repo 2 (Freigabe): freigeben, Labortest, Testergebnis, zurückziehen, Regeln |
+| **2** Systeme | Master, Kunden und Labor-Systeme: anlegen, ändern, vorbereiten, testen |
+| **3** Updates jetzt | Vorprüfung, OS-/Checkmk-Update, Wartungslauf sofort |
+| **4** Zeitplan | Wartungsfenster und täglicher Repo-Sync |
+| **5** Einstellungen | Repository & Spiegel, SSH, Benachrichtigungen, Weboberfläche, Update-Server, Werkzeuge |
+| **6** Logs | Protokolle aller Läufe |
+
 Kurzhilfe mit allen Befehlen: `updatemanager-checkmk -h` · diese Hilfe: `updatemanager-checkmk --help`
 
 ## Später erweitern: Kunden und Master
@@ -65,8 +81,8 @@ Kurzhilfe mit allen Befehlen: `updatemanager-checkmk -h` · diese Hilfe: `update
 | Kunde ändern (IP, Port …) | Menü **2 → Kunde → 1**, danach **3** (Verbindung testen) |
 | Kunde vorübergehend aussetzen | Menü **2 → Kunde → 2** (deaktivieren) |
 | Kunde entfernen | Menü **2 → Kunde → 9**, auf der VM `tools/entfernen-system.sh` (siehe „Entfernen und komplett zurücksetzen“) |
-| Master ändern | Menü **3 → 1**; ist es eine neue VM: **3 → 4** (vorbereiten) und **3 → 3** (testen) |
-| **Labor-System anlegen** | Menü **l → 1 → n**: wie ein Kunde, bekommt aber alles aus dem Test-Repo und wird nur vom Labortest aktualisiert (Kapitel „Labortest“) |
+| Master ändern | Menü **2 → Master → 1**; ist es eine neue VM: **→ 4** (vorbereiten) und **→ 3** (testen) |
+| **Labor-System anlegen** | Menü **2 → l**: wie ein Kunde, bekommt aber Repo 1 und Repo 2 und wird nur vom Labortest aktualisiert (Kapitel „Labortest“) |
 | Was fehlt noch? | Menü **e** oder `updatemanager-checkmk checklist` |
 
 Neu angelegte Systeme werden automatisch in den nächsten Repo-Sync und das nächste Wartungsfenster aufgenommen.
@@ -110,7 +126,7 @@ Der Update-Server hält das Repo und steuert alle Updates. Er steht im NOC.
 3. Danach folgt **„Einrichtung abschließen“**: Update-Server einrichten (aptly, nginx, GPG-Schlüssel,
    optional Zeitquelle), Master und Kunden vorbereiten, Repo synchronisieren, Verbindung testen, Zeitplan aktivieren.
    Jeder Schritt lässt sich überspringen und später im Hauptmenü unter **e** nachholen.
-4. Einzelne Teile lassen sich jederzeit wiederholen: Update-Server **9 → 2**, Prüfung **9 → 1**,
+4. Einzelne Teile lassen sich jederzeit wiederholen: Update-Server einrichten **5 → 5 → 2**, prüfen **5 → 5 → 1**,
    Zeitplan **4 → 2**.
 
 ## Anleitung: Checkmk-Master vorbereiten
@@ -140,14 +156,14 @@ Einmalig, damit der Update-Server Downtimes setzen und den Master selbst aktuali
    - Roles: zum Testen **Administrator**. Für den Betrieb besser eine eigene Rolle (z. B. Kopie von
      *Normal monitoring user*) mit dem Recht, Downtimes auf allen Hosts zu setzen und zu entfernen.
 2. **Save** → **Activate changes**.
-3. Das Secret im Assistenten eingeben (oder später Menü **3 → 1**). Test: Menü **3 → 2** muss
+3. Das Secret im Assistenten eingeben (oder später Menü **2 → Master → 1**). Test: Menü **2 → Master → 2** muss
    „REST-API erreichbar – Master läuft mit Checkmk …“ melden.
 
 ### Phase 3 – Master für Updates vorbereiten (updatemanager-checkmk)
 
-1. Menü **3 → 4 → 2** (Automatisch per Admin-Login): Admin-Benutzer des Masters + Passwort.
+1. Menü **2 → Master → 4 → 2** (Automatisch per Admin-Login): Admin-Benutzer des Masters + Passwort.
    Richtet `svc-update` (SSH-Schlüssel, eingeschränktes sudo) und die Paketquellen über den Tunnel ein.
-2. Menü **3 → 3** (Verbindung testen) – alles „OK“.
+2. Menü **2 → Master → 3** (Verbindung testen) – alles „OK“.
 
 Hinweis: Danach holt sich auch der Master seine OS-Updates nur noch über das Repo des Update-Servers.
 Die alten Paketquellen liegen unter `/root/updatemanager-backup-sources/`.
@@ -163,7 +179,7 @@ Nötig, damit beim OS-Update des Masters eine Downtime gesetzt werden kann.
    ```
 2. *Setup → Hosts → Add host*: Hostname z. B. `checkmk-master`, IP des Masters (oder `127.0.0.1`),
    Monitored on site = die zentrale Site → **Save & run service discovery** → **Accept all** → **Activate changes**.
-3. Den Hostnamen im updatemanager bei „Hostname des Masters IN Checkmk“ eintragen (Menü **3 → 1**).
+3. Den Hostnamen im updatemanager bei „Hostname des Masters IN Checkmk“ eintragen (Menü **2 → Master → 1**).
 
 ### Phase 5 – Pro neuem Kunden im Master (Kurzfassung)
 
@@ -227,9 +243,9 @@ Platzhalter: `<IP>` = Adresse der Kunden-VM, `<site>` = Name der Remote Site (z.
 1. Menü **2 → n**: Name, IP, Site-Name und Hostname der VM in Checkmk eintragen.
 2. **Vorbereiten → Automatisch per Admin-Login**: Admin-Benutzer und Passwort der VM eingeben.
    Das richtet `svc-update`, sudo-Regeln, Paketquellen über den Tunnel, Zeitquelle usw. ein.
-3. Menü **6 → 2** (Systeme erfassen) und **6 → 1** (Repo aktualisieren).
+3. Menü **5 → 1 → 2** (Systeme erfassen) und **5 → 1 → 1** (Repo aktualisieren).
    Ein neues Betriebssystem bekommt dabei automatisch einen Spiegel, und die Checkmk-Version des Masters
-   wird für dieses OS ins Repo geladen. Bei RHEL/SLES vorher die Repo-URLs in Menü **6 → 7** eintragen.
+   wird für dieses OS ins Repo geladen. Bei RHEL/SLES vorher die Repo-URLs in Menü **5 → 1 → 7** eintragen.
 4. Menü **2 → Kunde → Verbindung testen** – alles muss „OK“ sein
    (der Hinweis „Site nicht gefunden“ ist an dieser Stelle normal).
 
@@ -315,7 +331,7 @@ sudo dnf install /omd/versions/default/share/check_mk/agents/check-mk-agent-*.no
 |---|---|---|
 | 1 | OS, Hostname, feste IP, Zeitzone/NTP, SSH, Admin-User, Firewall | VM |
 | 2 | Kunde anlegen + automatisch vorbereiten | updatemanager-checkmk, Menü 2 |
-| 3 | Systeme erfassen + Repo aktualisieren | Menü 6 → 2, 6 → 1 |
+| 3 | Systeme erfassen + Repo aktualisieren | Menü 5 → 1 → 2, 5 → 1 → 1 |
 | 4 | Checkmk-Paket installieren (Version/Edition des Masters) | Update-Server → VM |
 | 5 | Site anlegen, LIVESTATUS_TCP on, starten, Passwort notieren | VM |
 | 6 | Agent installieren | VM |
@@ -367,10 +383,11 @@ automatisch per Admin-Login (scp + sudo) oder von Hand ausgeführt werden und l�
 | `updatemanager-checkmk checkmk-import DATEI` | Checkmk-Paket von Hand aufnehmen – nur mit gültiger Signatur (`--profile ID`) |
 | `updatemanager-checkmk verify-repo` | Herstellersignaturen aller Pakete prüfen (Checkmk-Pakete, veröffentlichte rpm-Stände) |
 | `updatemanager-checkmk vendor-keys` | Herstellerschlüssel der rpm-Spiegel anzeigen; `vendor-keys import PROFIL QUELLE`, `vendor-keys reset PROFIL` |
-| `updatemanager-checkmk releases` | Inhalt von Test- und Freigabe-Repo mit Status und Regeln |
+| `updatemanager-checkmk releases` | Inhalt von Repo 1 (Test) und Repo 2 (Freigabe) mit Status und Regeln; `--alle`: auch Älteres und Verlauf |
+| `updatemanager-checkmk todo` | Was wartet auf dich? Freigaben, Fehler, offene Einrichtung, nächstes Wartungsfenster |
 | `updatemanager-checkmk release checkmk VERSION` / `release os PROFIL [STAND]` | freigeben (`--kommentar`, `--ohne-test`) |
 | `updatemanager-checkmk revoke checkmk VERSION` / `revoke os PROFIL` | Freigabe zurückziehen |
-| `updatemanager-checkmk test-result …` | Testergebnis von Hand eintragen (siehe „Test-Repo und Freigabe-Repo“) |
+| `updatemanager-checkmk test-result …` | Testergebnis von Hand eintragen (siehe „Repo 1 (Test) und Repo 2 (Freigabe)“) |
 | `updatemanager-checkmk auto-release` | automatische Freigaben jetzt prüfen |
 | `updatemanager-checkmk checkmk-list` | Checkmk-Pakete im Repo mit Nutzung („behalten“ / „entbehrlich“) |
 | `updatemanager-checkmk checkmk-delete 2.5.0p12` | Checkmk-Paket löschen (`--profile ubuntu-noble`, `--edition community`) |
@@ -409,7 +426,7 @@ fertig ist (bis zu 3 Stunden), statt abzubrechen. Ist die letzte Suche nach Chec
 6 Stunden, sucht das Wartungsfenster vor dem Checkmk-Teil selbst nach neuen Versionen. Empfohlen bleibt:
 Repo-Sync einige Stunden vor dem Fenster (Standard 05:30, Fenster 09:00).
 
-**Der Repo-Sync** erfasst die Systeme, prüft Signaturen, lädt neue Checkmk-Versionen und OS-Stände ins Test-Repo,
+**Der Repo-Sync** erfasst die Systeme, prüft Signaturen, lädt neue Checkmk-Versionen und OS-Stände in Repo 1,
 meldet sie sofort per Teams, testet sie auf den Labor-Systemen, gibt nach den Regeln frei, räumt auf, erinnert an
 wartende Freigaben und meldet neue OS-Major-Versionen.
 
@@ -458,7 +475,7 @@ erscheint in Status und Log:
 | Regel | Prüfung |
 |---|---|
 | Ein Schritt | nur der direkt nächste Zweig nach dem Master |
-| Patchstand | alle Sites zuerst auf dem neuesten Patch ihres Zweigs; optional zusätzlich eine Mindest-Tabelle (`2.6.0=2.5.0p20`, Menü 6 → 8) |
+| Patchstand | alle Sites zuerst auf dem neuesten Patch ihres Zweigs; optional zusätzlich eine Mindest-Tabelle (`2.6.0=2.5.0p20`, Menü 5 → 1 → 8) |
 | Betriebssystem | Checkmk muss die neue Version für das OS **jedes** Systems anbieten. Fehlt sie, meldet das Programm „OS-Upgrade nötig“ |
 | Gleicher Stand | alle Sites stehen auf dem Zweig des Masters (oder schon auf dem neuen) |
 | Edition | Edition jeder Site = eingestellte Edition (Ultimate bleibt Ultimate) |
@@ -475,11 +492,11 @@ Fensterende übrig sind, wird kein neues System mehr begonnen. Laufende Updates 
 
 **Täglicher Repo-Sync** (Standard 05:30):
 Er erfasst alle Systeme, sucht neue Checkmk-Patches **und** Major-Versionen (alle neueren Zweige),
-lädt sie für jedes vorkommende Betriebssystem ins **Test-Repo** (nur mit gültiger GPG-Signatur von Checkmk, über
+lädt sie für jedes vorkommende Betriebssystem in **Repo 1** (nur mit gültiger GPG-Signatur von Checkmk, über
 die Quarantäne – siehe „Signaturprüfung“), prüft den vorhandenen Bestand erneut und spiegelt die OS-Pakete
-ins Test-Repo. Danach prüft er die automatischen Freigaben und räumt nach den Aufbewahrungsregeln auf.
+in Repo 1. Danach prüft er die automatischen Freigaben und räumt nach den Aufbewahrungsregeln auf.
 Installiert wird dabei nichts. Jeder geänderte Spiegel ergibt einen datierten Stand (Snapshot) – siehe
-„Test-Repo und Freigabe-Repo“.
+„Repo 1 (Test) und Repo 2 (Freigabe)“.
 
 ---
 
@@ -497,10 +514,10 @@ mit eigenem Spiegel:
 
 - Ubuntu, Debian, Rocky, Alma, Oracle, CentOS Stream und openSUSE Leap haben **öffentliche Standard-Spiegel**, die automatisch eingetragen werden.
 - **RHEL** und **SLES** brauchen eine Subscription: Repo-URLs (bei SLES inkl. Token) unter
-  Menü 6 → 7 eintragen.
-- Für rpm-Systeme braucht der Update-Server `dnf`, `createrepo_c` und `rpmkeys` (Menü 9 → 2 installiert sie) sowie den
+  Menü 5 → 1 → 7 eintragen.
+- Für rpm-Systeme braucht der Update-Server `dnf`, `createrepo_c` und `rpmkeys` (Menü 5 → 5 → 2 installiert sie) sowie den
   Signaturschlüssel des Herstellers – bei RHEL/SLES von einem System importieren (siehe „Signaturprüfung“).
-- Profile, Spiegel-Adressen und einzelne Repos (z. B. `crb`, EPEL) lassen sich in Menü 6 → 7 anpassen.
+- Profile, Spiegel-Adressen und einzelne Repos (z. B. `crb`, EPEL) lassen sich in Menü 5 → 1 → 7 anpassen.
 - Ein OS-Release-Upgrade (z. B. Ubuntu 22.04 → 24.04, RHEL 8 → 9) macht das Programm **nicht**. Es meldet aber,
   wenn eine neue Checkmk-Version für ein System nicht mehr angeboten wird.
 
@@ -514,9 +531,9 @@ nicht an echten Systemen geprüft.
 - Vor jedem Update wird die Edition der Site geprüft. Passt sie nicht, wird diese Site **nicht** angefasst –
   ein versehentlicher Wechsel z. B. von Ultimate auf Community ist ausgeschlossen.
 - Kommerzielle Editionen: Der Download braucht die Zugangsdaten aus dem Checkmk-Kundenportal
-  (`user:passwort`, Menü 6 → 8). Major-Updates setzen eine gültige Subscription voraus.
+  (`user:passwort`, Menü 5 → 1 → 8). Major-Updates setzen eine gültige Subscription voraus.
 
-**Edition wechseln** (Menü 7 → 6 oder `updatemanager-checkmk edition-switch ultimate`):
+**Edition wechseln** (Menü 5 → 6 → 1 oder `updatemanager-checkmk edition-switch ultimate`):
 
 - Nur **nach oben** erlaubt: community → pro → ultimate (bzw. raw → enterprise → cloud).
   Ein Wechsel auf eine kleinere Edition wird blockiert – dabei gingen Funktionen und Daten verloren
@@ -532,41 +549,63 @@ Backup der Site, das vor jedem Update angelegt wird (`~svc-update/updatemanager-
 
 ---
 
-## Test-Repo und Freigabe-Repo
+## Repo 1 (Test) und Repo 2 (Freigabe)
 
-Neue Pakete kommen nicht mehr direkt zu den Kunden. Der tägliche Sync legt sie ins **Test-Repo (Repo 1)**;
-zu den Kunden kommt nur, was im **Freigabe-Repo (Repo 2)** liegt.
+Neue Pakete kommen nicht direkt zu den Kunden. Der tägliche Sync legt sie in **Repo 1 (Test)**; zu den Kunden
+kommt nur, was in **Repo 2 (Freigabe)** liegt. Sobald etwas freigegeben ist, **verschwindet es aus Repo 1** – es
+gilt dann als getestet. Repo 1 enthält also immer nur, was noch auf einen Test oder eine Freigabe wartet.
 
-| | Test-Repo (Repo 1) | Freigabe-Repo (Repo 2) |
+| | Repo 1 – Test | Repo 2 – Freigabe |
 |---|---|---|
-| Inhalt | alles, was der Sync neu findet (Herstellersignatur geprüft) | nur freigegebene Checkmk-Versionen und OS-Stände |
+| Inhalt | nur Neues, noch nicht Freigegebenes (Herstellersignatur geprüft) | alle freigegebenen Checkmk-Versionen und OS-Stände |
+| nach einer Freigabe | Eintrag wird entfernt (für ein Betriebssystem ohne neueren Stand: leerer, signierter Stand) | Eintrag kommt hinzu |
 | signiert mit | Test-Schlüssel | Freigabe-Schlüssel (der bisherige Repo-Schlüssel) |
-| wer bekommt es | Labor-Systeme und Systeme im Kanal „Sofort“ | Kunden und Master im Kanal „Freigegeben“ (Standard) |
+| wer bekommt es | Labor-Systeme und Systeme im Kanal „auch Ungetestetes“ (zusätzlich zu Repo 2) | alle Kunden und der Master |
 | auf dem Update-Server | `/srv/repo/aptly/public/test/`, nginx nur `127.0.0.1:8081` | `/srv/repo/aptly/public/`, nginx Port 80 |
+| auf dem Satelliten (Tunnel) | `127.0.0.1:3143` | `127.0.0.1:3142` |
 
-Ein System im Kanal „Freigegeben“ vertraut nur dem Freigabe-Schlüssel. Pakete aus dem Test-Repo würde seine
+Ein System im Kanal „nur Freigegebenes“ vertraut nur dem Freigabe-Schlüssel. Pakete aus Repo 1 würde seine
 Paketverwaltung ablehnen – auch wenn jemand die Quelle falsch einträgt.
+
+**Was liegt wo?** Im Terminal Menü **f** (oder `updatemanager-checkmk releases`), in der Weboberfläche
+**Freigaben → Repo 1 & Repo 2**: beide Repos untereinander, je Eintrag Status und nächster Schritt.
+Ältere und ersetzte Stände samt Verlauf: Menü **f → 8** bzw. `releases --alle`, Weboberfläche **Freigaben → Regeln**
+(Aufbewahrung) und **Einstellungen → Repository & Spiegel**. Was gerade auf dich wartet, zeigt das Hauptmenü oben,
+die Übersicht der Weboberfläche („Wartet auf dich“) und `updatemanager-checkmk todo`.
 
 ### Ablauf
 
-1. **Sync** (täglich): neue Checkmk-Version bzw. neuer OS-Stand → Test-Repo, Status *neu*. Unverändert gebliebene
+1. **Sync** (täglich): neue Checkmk-Version bzw. neuer OS-Stand → Repo 1, Status *neu*. Unverändert gebliebene
    Spiegel erzeugen keinen neuen Stand.
 2. **Test**: automatisch direkt nach dem Sync auf den Labor-Systemen (Kapitel „Labortest“) oder von Hand –
-   `updatemanager-checkmk test-result …` bzw. Menü **f → 4**. Neue Stände und Testergebnisse kommen sofort per
-   Teams.
-3. **Freigabe**: manuell (Menü **f**, Befehl `release`) oder automatisch nach den Regeln. Dabei wird geprüft:
-   gültige Herstellersignatur **und** genau die getestete Datei (SHA256). Danach liegt sie im Freigabe-Repo,
-   signiert mit dem Freigabe-Schlüssel, und unter `freigaben/` steht ein signiertes Freigabe-Protokoll
-   (wer, wann, Test, Kommentar).
-4. **Wartungsfenster**: Kunden im Kanal „Freigegeben“ bekommen den Stand des Freigabe-Repos.
+   Menü **f → 3** bzw. `updatemanager-checkmk test-result …`. Neue Stände und Testergebnisse kommen sofort per Teams.
+3. **Freigabe**: von Hand (Menü **f → 1**, Weboberfläche, Befehl `release`) oder automatisch nach den Regeln.
+   Dabei wird geprüft: gültige Herstellersignatur **und** genau die getestete Datei (SHA256). Danach liegt sie in
+   Repo 2, signiert mit dem Freigabe-Schlüssel, ist aus Repo 1 entfernt, und unter `freigaben/` steht ein signiertes
+   Freigabe-Protokoll (wer, wann, Test, Kommentar).
+4. **Wartungsfenster**: alle Kunden bekommen den Stand von Repo 2.
 
-### Regeln für die automatische Freigabe (Menü **f → 6**)
+**Erster Stand:** Hat ein Betriebssystem noch gar keinen Stand in Repo 2 (neu eingerichtet), wird der erste Stand
+aus Repo 1 automatisch übernommen (*erster Stand (automatisch)*) – sonst hätten neue Kunden gar keine Paketquelle.
+
+### Regeln für die automatische Freigabe (Menü **f → 5**)
+
+Für den Anfang reicht eine **Voreinstellung** (Menü **f → 5** bzw. Weboberfläche **Freigaben → Regeln**):
+
+| Voreinstellung | Checkmk | Betriebssysteme |
+|---|---|---|
+| **Sicher** (empfohlen) | nur von Hand | nach bestandenem Labortest + 1 Tag Wartezeit (ohne Labor-System: von Hand) |
+| Automatisch nach Labortest | nach bestandenem Labortest + 1 Tag | nach bestandenem Labortest + 1 Tag |
+| Alles von Hand | nur von Hand | nur von Hand |
+| Ohne Test (wie vor 0.4.7) | automatisch nach 1 Tag | automatisch nach 1 Tag |
+
+Im Detail (Menü **f → 5 → Eigene Einstellung**):
 
 | Regel | Bedeutung |
 |---|---|
-| `manuell` | nur per Freigabe im Menü, in der Weboberfläche oder mit `release` (Standard für Checkmk) |
-| `nach_test` | automatisch, sobald der Labortest bestanden ist – nach der Wartezeit (Standard für OS) |
-| `ungetestet` | automatisch ohne Test nach der Wartezeit – wie bis Version 0.4.6 |
+| `manuell` | nur per Freigabe im Menü, in der Weboberfläche oder mit `release` |
+| `nach_test` | automatisch, sobald der Labortest bestanden ist – nach der Wartezeit |
+| `ungetestet` | automatisch ohne Test nach der Wartezeit |
 
 - **Wartezeit** (Tage, 0 = sofort): Hersteller ziehen fehlerhafte Releases oft innerhalb von 1–2 Tagen zurück;
   außerdem lässt sich eine automatische Freigabe in dieser Zeit noch verhindern.
@@ -580,75 +619,85 @@ Paketverwaltung ablehnen – auch wenn jemand die Quelle falsch einträgt.
 
 | Kanal | bekommt | Schlüssel auf dem System |
 |---|---|---|
-| Freigegeben (Standard) | Freigabe-Repo | nur Freigabe-Schlüssel |
-| Sofort | Test-Repo – neue Pakete ungetestet im nächsten Wartungsfenster | Freigabe- und Test-Schlüssel |
+| nur Freigegebenes (Standard) | Repo 2 | nur Freigabe-Schlüssel |
+| auch Ungetestetes | Repo 2 **und** Repo 1 – Neues ungetestet im nächsten Wartungsfenster | Freigabe- und Test-Schlüssel |
+| Labor (Labor-Systeme, fest) | Repo 2 und Repo 1, aber nur beim Labortest | Freigabe- und Test-Schlüssel |
 
-Auch im Kanal „Sofort“ werden alle Signaturen geprüft. Der **Master** bekommt Checkmk nie neuer als die Remote
-Sites – auch im Kanal „Sofort“ höchstens die Version, die alle Remote Sites nach dem Lauf haben.
-Kanal ändern: Menü **2** (Kunde bearbeiten) bzw. **3 → 1**, danach die Vorbereitung erneut ausführen (andere
-Schlüssel). Die Vorprüfung meldet, wenn die Schlüssel auf einem System nicht zum Kanal passen.
+Auch mit Repo 1 werden alle Signaturen geprüft. Der **Master** bekommt Checkmk nie neuer als die Remote Sites –
+auch im Kanal „auch Ungetestetes“ höchstens die Version, die alle Remote Sites nach dem Lauf haben.
+Kanal ändern: Menü **2 → System → 1** (Bearbeiten), danach **→ 4** die Vorbereitung erneut ausführen (andere
+Schlüssel und Paketquellen). Die Vorprüfung meldet, wenn Schlüssel oder Paketquellen nicht zum Kanal passen.
 
 ### Von Hand
 
-| Aufgabe | Befehl (oder Menü **f**) |
-|---|---|
-| Inhalt beider Repos mit Status | `updatemanager-checkmk releases` |
-| Checkmk-Version freigeben | `release checkmk 2.5.0p15 [--kommentar "…"] [--ohne-test]` |
-| OS-Stand freigeben | `release os ubuntu-noble [STAND]` (ohne STAND: aktueller Stand im Test-Repo) |
-| Testergebnis eintragen | `test-result checkmk 2.5.0p15 ok --kommentar "Labor ok"`, `test-result os PROFIL STAND fehler` |
-| Freigabe zurückziehen | `revoke checkmk 2.5.0p15` · `revoke os ubuntu-noble` (zurück auf den vorherigen Stand) |
-| Paket selbst getestet direkt freigeben | `checkmk-import DATEI --repo freigabe --kommentar "…"` |
+| Aufgabe | Menü | Befehl |
+|---|---|---|
+| Inhalt beider Repos mit Status | **f** | `updatemanager-checkmk releases` (`--alle`: auch Älteres, Verlauf) |
+| Was wartet auf mich? | Hauptmenü oben | `updatemanager-checkmk todo` |
+| Checkmk-Version freigeben | **f → 1** | `release checkmk 2.5.0p15 [--kommentar "…"] [--ohne-test]` |
+| OS-Stand freigeben | **f → 1** | `release os ubuntu-noble [STAND]` (ohne STAND: aktueller Stand in Repo 1) |
+| Testergebnis eintragen | **f → 3** | `test-result checkmk 2.5.0p15 ok --kommentar "Labor ok"`, `test-result os PROFIL STAND fehler` |
+| Freigabe zurückziehen | **f → 4** | `revoke checkmk 2.5.0p15` · `revoke os ubuntu-noble` (zurück auf den vorherigen Stand) |
+| Paket selbst getestet direkt freigeben | – | `checkmk-import DATEI --repo freigabe --kommentar "…"` |
 
-Ohne bestandenen Test fragt das Menü nach; der Befehl verlangt `--ohne-test`.
+Ohne bestandenen Test fragt das Menü nach; der Befehl verlangt `--ohne-test`. Eine zurückgezogene Checkmk-Version
+kommt nicht zurück nach Repo 1 – wer sie erneut testen will, lädt sie neu (`checkmk-fetch VERSION`).
 
-### Aufbewahrung (Menü **f → 7**)
+### Aufbewahrung (Menü **f → 6**)
 
-| | Test-Repo | Freigabe-Repo |
+| | Repo 1 | Repo 2 |
 |---|---|---|
 | Checkmk-Versionen je Edition | 3 | 10 |
 | OS-Stände je Betriebssystem | 10 | 30 |
 | Höchstalter (Tage, 0 = keins) | 30 | 0 |
 
 Die ältesten Einträge werden zuerst entfernt. **Nie** entfernt werden: der aktuelle Stand eines Repos, Versionen,
-die auf einem System installiert sind (Test-Repo: Kanal Sofort/Labor; Freigabe-Repo: alle anderen und der Master),
-und alles, was gerade getestet wird. Gibt es ein Labor-System mit Site, bleibt außerdem der **Produktivstand**
-(je Zweig die neueste freigegebene Checkmk-Version und die Version des Masters) im Test-Repo – er ist der
-Ausgangsstand für den Labortest. Eine Datei verlässt die Ablage erst, wenn kein Repo sie mehr braucht.
+die auf einem System installiert sind, und alles, was gerade getestet wird. Eine Datei verlässt die Ablage erst,
+wenn kein Repo sie mehr braucht.
 
-### Umstellung von 0.4.6
+### Umstellung auf 0.5.1
 
-Beim ersten Repo-Sync oder Wartungslauf nach dem Update (oder mit `releases`/`release`) passiert einmalig:
-der bisherige Inhalt gilt als freigegeben und bleibt im Freigabe-Repo, der Test-Schlüssel wird erzeugt und das
-Test-Repo angelegt. **Kunden im Kanal „Freigegeben“ brauchen nichts** – Adresse und Schlüssel bleiben.
-Für Labor-Systeme und den Kanal „Sofort“: einmal **System einrichten** (Menü **9 → 2**, legt den nginx-Port des
-Test-Repos an) und die betroffenen Systeme neu vorbereiten.
+Beim ersten Repo-Sync oder Wartungslauf nach dem Update (oder mit `releases`/`release`) wird Repo 1 einmalig
+aufgeräumt: Was schon freigegeben ist, wird dort entfernt; Repo 2 bleibt unverändert. **Kunden im Kanal „nur
+Freigegebenes“ brauchen nichts.** Labor-Systeme und Systeme im Kanal „auch Ungetestetes“ bekommen ab 0.5.1 beide
+Repos (zweiter Tunnel-Port 3143) – sie müssen **einmal neu vorbereitet** werden (Menü **2 → System → 4**). Bis
+dahin meldet die Vorprüfung „Repo 1 fehlt in den Paketquellen“.
 
-Achtung Standardregeln: Checkmk wird nur noch manuell freigegeben, OS-Stände nach Labortest – ohne Labor-System
-manuell. Wer das bisherige Verhalten will: Menü **f → 6** → `ungetestet`, Wartezeit 0.
+Wer von 0.4.6 kommt: Der bisherige Inhalt gilt als freigegeben und bleibt in Repo 2, der Test-Schlüssel wird
+erzeugt und Repo 1 angelegt; danach einmal Menü **5 → 5 → 2** (Update-Server einrichten, legt den nginx-Port von
+Repo 1 an).
 
 ---
 
 ## Labortest (Labor-Systeme)
 
-Ein **Labor-System** ist eine VM wie beim Kunden (gleiches Betriebssystem, Checkmk-Site), die alles aus dem
-**Test-Repo** bekommt. Sie wird **nie im Wartungsfenster** aktualisiert, sondern nur vom Labortest. Ideal ist je
-Betriebssystem der Kunden ein Labor-System mit Site; mehrere sind möglich.
+Ein **Labor-System** ist eine VM wie beim Kunden (gleiches Betriebssystem, Checkmk-Site), die **Repo 2 und Repo 1**
+bekommt. Sie wird **nie im Wartungsfenster** aktualisiert, sondern nur vom Labortest. Ideal ist je Betriebssystem
+der Kunden ein Labor-System mit Site; mehrere sind möglich.
 
-**Anlegen:** Menü **l → 1 → n** (Name, Adresse, Site, optional REST-API der Labor-Site), danach vorbereiten wie
-einen Kunden (Admin-Login; das Skript hinterlegt den Freigabe- und den Test-Schlüssel). Vorher einmal Menü
-**9 → 2**, falls das Test-Repo (nginx `127.0.0.1:8081`) noch nicht eingerichtet ist. Labor-Systeme erscheinen in
-Status, Vorprüfung und Checkliste mit der Rolle *Labor*.
+**Anlegen:** Menü **2 → l** (Name, Adresse, Site, optional REST-API der Labor-Site) – vorbereiten (Admin-Login; das
+Skript hinterlegt Freigabe- und Test-Schlüssel und beide Paketquellen) und testen gehören zum selben Durchgang.
+Vorher einmal Menü **5 → 5 → 2**, falls Repo 1 (nginx `127.0.0.1:8081`) noch nicht eingerichtet ist. Labor-Systeme
+stehen in Menü **2** und auf der Seite **Systeme** mit der Rolle *Labor*.
+
+**Labor-VM in VirtualBox:** Am einfachsten eine Kunden-VM klonen (VM vorher herunterfahren, *Klonen → Vollständiger
+Klon*, „Alle Netzwerkkarten mit neuen MAC-Adressen“). Im Klon dann: Hostname ändern
+(`sudo hostnamectl set-hostname vm-labor`, auch in `/etc/hosts`), neue Machine-ID
+(`sudo rm /etc/machine-id && sudo systemd-machine-id-setup`), neue SSH-Host-Schlüssel
+(`sudo rm /etc/ssh/ssh_host_* && sudo ssh-keygen -A && sudo systemctl restart ssh`), eine freie IP in der Netplan-Datei
+(`/etc/netplan/*.yaml`, `sudo netplan apply`), neu starten. Die Checkmk-Site im Klon (`omd sites`) kann bleiben – sie
+muss **nicht** im Master verbunden werden. Die Original-VM erst wieder starten, wenn der Klon seine neue IP hat.
 
 ### Ablauf
 
-Nach jedem Repo-Sync testet der Update-Manager automatisch, was neu im Test-Repo ist (Einstellung Menü **l → 3**):
+Nach jedem Repo-Sync testet der Update-Manager automatisch, was neu in Repo 1 ist (Einstellung Menü **f → 7**):
 erst den neuesten OS-Stand je Betriebssystem, dann je Checkmk-Zweig die neueste Version – dieselbe Reihenfolge wie
 im Wartungsfenster.
 
 | Schritt | Checkmk-Version | OS-Stand |
 |---|---|---|
-| 1. Ausgangsstand | Labor-Site auf den **Produktivstand** bringen: ist sie neuer, wird sie zurückgesetzt (Backup → `omd restore`), ist sie älter, erst auf den Produktivstand aktualisiert | der Stand im Test-Repo; ein älterer Stand wird dafür kurz veröffentlicht und danach zurückgestellt |
-| 2. Update | genau wie im Wartungsfenster: Vorprüfung, Backup, Paket aus dem Test-Repo (Signaturen geprüft), `omd update`, Rollback bei Fehler | genau wie im Wartungsfenster, mit Neustart, falls nötig |
+| 1. Ausgangsstand | Labor-Site auf den **Produktivstand** bringen: ist sie neuer, wird sie zurückgesetzt (Backup → `omd restore`), ist sie älter, erst auf den Produktivstand aktualisiert | der zu testende Stand in Repo 1; ein älterer Stand wird dafür kurz veröffentlicht und danach zurückgestellt |
+| 2. Update | genau wie im Wartungsfenster: Vorprüfung, Backup, Paket aus Repo 1 (Signaturen geprüft), `omd update`, Rollback bei Fehler | genau wie im Wartungsfenster, mit Neustart, falls nötig |
 | 3. Prüfungen | alle Dienste der Site laufen (`omd status`), Version stimmt, Weboberfläche der Site antwortet, optional REST-API der Labor-Site | danach keine offenen Updates, Site und Weboberfläche laufen |
 | 4. Ergebnis | *Test bestanden* bzw. *Test fehlgeschlagen* mit Details je Labor-System, Log und Teams-Meldung (inkl. nächstem Schritt) | ebenso |
 
@@ -665,15 +714,15 @@ im Wartungsfenster.
 
 ### Von Hand
 
-| Aufgabe | Befehl (oder Menü **l → 2** bzw. **f → 9**) |
-|---|---|
-| alles Offene testen | `updatemanager-checkmk labtest` |
-| eine Checkmk-Version | `labtest checkmk 2.5.0p15` (`--ohne-reset`: Labor-Site nicht vorher zurücksetzen) |
-| einen OS-Stand | `labtest os ubuntu-noble [STAND]` |
-| Labor-Systeme und letzte Tests | `lab-systems` |
-| Testergebnis ohne Labor eintragen | `test-result …` (Kapitel „Test-Repo und Freigabe-Repo“) |
+| Aufgabe | Menü | Befehl |
+|---|---|---|
+| alles Offene testen | **f → 2** | `updatemanager-checkmk labtest` |
+| eine Checkmk-Version | **f → 2** | `labtest checkmk 2.5.0p15` (`--ohne-reset`: Labor-Site nicht vorher zurücksetzen) |
+| einen OS-Stand | **f → 2** | `labtest os ubuntu-noble [STAND]` |
+| Labor-Systeme und letzte Tests | **2** | `lab-systems` |
+| Testergebnis ohne Labor eintragen | **f → 3** | `test-result …` (Kapitel „Repo 1 (Test) und Repo 2 (Freigabe)“) |
 
-### Einstellungen (Menü **l → 3**)
+### Einstellungen (Menü **f → 7**)
 
 | Einstellung | Standard | Bedeutung |
 |---|---|---|
@@ -691,10 +740,10 @@ Ein Repo lässt sich als Archiv sichern oder auf einen anderen Update-Server üb
 (`repo-export`, `repo-import`, Menü **f → x**) oder in der Weboberfläche unter **Freigaben → Export und Import**.
 
 ```
-updatemanager-checkmk repo-export                          # Freigabe-Repo komplett, tar.gz
+updatemanager-checkmk repo-export                          # Repo 2 (Freigabe) komplett, tar.gz
 updatemanager-checkmk repo-export --profile ubuntu-noble   # nur ein Betriebssystem
 updatemanager-checkmk repo-export --nur-checkmk --format tar   # nur Checkmk-Pakete, ungepackt
-updatemanager-checkmk repo-export --repo test              # Test-Repo
+updatemanager-checkmk repo-export --repo test              # Repo 1 (Test)
 updatemanager-checkmk repo-import DATEI [--repo freigabe] [--schluessel FINGERABDRUCK] [--kommentar "…"]
 ```
 
@@ -712,7 +761,7 @@ herunterladen. Wer ein ZIP braucht, packt das Archiv einfach um – der Inhalt b
 | `README.txt` | Inhalt und Prüfbefehle (`gpg --verify`, `sha256sum -c`) |
 
 Exportiert wird der Stand, den die Systeme sehen: je Betriebssystem der veröffentlichte Stand und die Checkmk-Pakete
-des Repos (beim Freigabe-Repo nur Freigegebenes, dazu die Freigabe-Protokolle).
+des Repos (bein Repo 2 nur Freigegebenes, dazu die Freigabe-Protokolle).
 
 **Import – was geprüft wird.** Übernommen wird nur, was jede Prüfung besteht:
 
@@ -722,15 +771,15 @@ des Repos (beim Freigabe-Repo nur Freigegebenes, dazu die Freigabe-Protokolle).
    den Fingerabdruck vorher auf einem zweiten Weg abgleichen, er steht im README des Archivs).
 3. **Checkmk-Pakete:** SHA256 laut Manifest **und** Signatur von Checkmk – genau wie bei jedem Download.
 4. **OS-Stände:** apt – Signatur der Release-Datei, Prüfsumme der Paketliste, SHA256 jedes Pakets; rpm – Signatur
-   der `repomd.xml` und Herstellersignatur jedes Pakets. Danach als neuer Stand ins Test-Repo.
-5. Ziel **Freigabe-Repo** (`--repo freigabe`, nur für Exporte eines Freigabe-Repos): danach direkt freigegeben
+   der `repomd.xml` und Herstellersignatur jedes Pakets. Danach als neuer Stand in Repo 1.
+5. Ziel **Repo 2** (`--repo freigabe`, nur für Exporte von Repo 2): danach direkt freigegeben
    (manuell, ohne Labortest, mit Kommentar im Freigabe-Protokoll).
 
 Ein einzelnes Paket, das eine Prüfung nicht besteht, verwirft den ganzen OS-Stand; die Checkmk-Pakete werden
 einzeln geprüft. Was übernommen wurde, steht im Log.
 
 **Pakete hochladen (Weboberfläche):** Unter **Freigaben → Paket hochladen** lässt sich ein Checkmk-Paket
-(z. B. aus dem Kundenportal) ins Test- oder direkt ins Freigabe-Repo laden – mit derselben Signaturprüfung wie
+(z. B. aus dem Kundenportal) in Repo 1 oder direkt in Repo 2 laden – mit derselben Signaturprüfung wie
 `checkmk-import`. Einzelne OS-Pakete lassen sich bewusst **nicht** hochladen: Ein .deb trägt keine eigene
 Herstellersignatur, OS-Pakete kommen deshalb nur über die Spiegel (signierte Metadaten) oder einen geprüften Import.
 
@@ -766,7 +815,7 @@ Checkmk signiert seine Pakete mit dem *Check_MK Software Release Signing Key*:
 
 - **.deb:** Die Signatur im Paket (`_gpgbuilder`) muss gültig sein, **und** jeder Teil des Pakets muss zu der
   signierten Liste passen. Ein verändertes oder zusätzlich eingeschleustes Teil fällt auf.
-- **.rpm:** Die eingebettete RPM-Signatur wird mit `rpmkeys` geprüft (Paket `rpm`, installiert über Menü **9 → 2**).
+- **.rpm:** Die eingebettete RPM-Signatur wird mit `rpmkeys` geprüft (Paket `rpm`, installiert über Menü **5 → 5 → 2**).
 - Der öffentliche Schlüssel wird beim ersten Mal von download.checkmk.com geladen und nur akzeptiert, wenn sein
   Fingerabdruck stimmt: `B1E7 1065 75B7 23F0 0611 C612 434D AC48 C450 3261` (laut Checkmk-Doku).
 - Schlägt die Prüfung fehl, wird das Paket verworfen, im Log und per Teams gemeldet – die Systeme bleiben auf
@@ -784,7 +833,7 @@ AlmaLinux, Oracle Linux, CentOS Stream und openSUSE Leap ist eine Adresse hinter
 der Schlüssel geladen und sein **Fingerabdruck festgehalten** und im Log angezeigt. Diesen Fingerabdruck einmal mit
 der Seite des Herstellers vergleichen. Später geladene Schlüssel müssen dazu passen.
 
-- Anzeigen: `updatemanager-checkmk vendor-keys` bzw. Menü **6 → 7 → Profil → 6**
+- Anzeigen: `updatemanager-checkmk vendor-keys` bzw. Menü **5 → 1 → 7 → Profil → 6**
 - RHEL/SLES oder falsche Adresse: Schlüssel von einem System dieses Betriebssystems übernehmen, z. B.
   `/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release` auf den Update-Server kopieren und
   `updatemanager-checkmk vendor-keys import rhel-9 /pfad/zur/datei` (Fingerabdruck wird angezeigt und bestätigt)
@@ -811,7 +860,7 @@ der Seite des Herstellers vergleichen. Später geladene Schlüssel müssen dazu 
 
 Kennt das Programm von einem System mit Site das Betriebssystem oder die Checkmk-Version nicht (noch nie
 erfasst, nicht erreichbar), löscht es sicherheitshalber nichts. Ausschalten: Einstellungen → Checkmk
-„Checkmk-Pakete automatisch aus dem Repo löschen“. Von Hand: Menü 6 → 9, `checkmk-delete`, `checkmk-cleanup`
+„Checkmk-Pakete automatisch aus dem Repo löschen“. Von Hand: Menü 5 → 1 → 9, `checkmk-delete`, `checkmk-cleanup`
 oder in der Weboberfläche unter **Repository** (Mülleimer am Paket).
 
 **Auf den Systemen.** Nach jedem erfolgreichen Checkmk-Update läuft `omd cleanup`: Es entfernt die
@@ -820,33 +869,33 @@ beim fehlgeschlagenen Update, also vorher. Ausschalten: Einstellung „alte Chec
 entfernen“.
 
 **Ab 0.4.7** gelten für beide Repos eigene Aufbewahrungsregeln (Anzahl und Höchstalter je Repo) – siehe
-„Test-Repo und Freigabe-Repo“. Die Tabelle oben erklärt die Spalte „Grund“ in der Paketliste.
+„Repo 1 (Test) und Repo 2 (Freigabe)“. Die Tabelle oben erklärt die Spalte „Grund“ in der Paketliste.
 
 ---
 
 ## Benachrichtigungen (Teams und Checkmk)
 
-Zwei Wege, beide optional und unabhängig voneinander (Menü **b**):
+Zwei Wege, beide optional und unabhängig voneinander (Menü **5 → 3**):
 
 | Weg | Was man sieht |
 |---|---|
-| Teams-Kanal | nach jedem Wartungslauf/Update eine Karte mit Ergebnis je System; Fehler beim Repo-Abgleich; sofort: neue Stände im Test-Repo, Labortest-Ergebnisse, Freigaben, Erinnerungen, neue OS-Major-Versionen, abgelehnte Signaturen |
+| Teams-Kanal | nach jedem Wartungslauf/Update eine Karte mit Ergebnis je System; Fehler beim Repo-Abgleich; sofort: neue Stände in Repo 1, Labortest-Ergebnisse, Freigaben, Erinnerungen, neue OS-Major-Versionen, abgelehnte Signaturen |
 | Checkmk (im Master) | Services *Updatemanager …* am Host des Update-Servers: Repo-Sync, Wartungslauf, Systeme, Checkmk-Versionen, Freigaben, OS-Versionen, Signaturen, Zeitplan – mit WARN/CRIT und damit auch den normalen Checkmk-Benachrichtigungen |
 
-### Meldungen zu Test-Repo, Labortest und Freigaben (Menü **b → 7**)
+### Meldungen zu Repo 1, Labortest und Freigaben (Menü **5 → 3 → 7**)
 
 Diese Meldungen kommen sofort und unabhängig von „nur bei Problemen“ – jedes Ereignis einmal:
 
 | Meldung | wann | Inhalt |
 |---|---|---|
-| Neu im Test-Repo | nach dem Sync, sobald eine neue Checkmk-Version oder ein neuer OS-Stand im Test-Repo liegt | Version bzw. Stand, betroffene Systeme, bei Checkmk-Major auch „nicht verfügbar für …“ (OS-Upgrade nötig), geänderte Pakete/Kernel, nächster Schritt (Labortest, Freigabe-Regel, Datum der automatischen Freigabe) |
+| Neu in Repo 1 | nach dem Sync, sobald eine neue Checkmk-Version oder ein neuer OS-Stand in Repo 1 liegt | Version bzw. Stand, betroffene Systeme, bei Checkmk-Major auch „nicht verfügbar für …“ (OS-Upgrade nötig), geänderte Pakete/Kernel, nächster Schritt (Labortest, Freigabe-Regel, Datum der automatischen Freigabe) |
 | Labortest bestanden / FEHLGESCHLAGEN | nach jedem Labortest | Ergebnis je Labor-System mit Details, nächster Schritt, Log |
 | Freigegeben / Freigabe zurückgezogen | bei jeder Freigabe | wer, Regel, Kommentar, Test ja/nein |
 | Freigaben warten | täglich, wenn ein Stand länger als *N* Tage (Standard 3) auf eine Handlung wartet: manuelle Freigabe offen, Test fehlgeschlagen, Labortest steht aus | Liste mit dem nötigen Schritt; je Stand höchstens alle *N* Tage |
 | Neue OS-Major-Version verfügbar | einmal je System und neuer Version | z. B. *kunde_a: Ubuntu 22.04 → ubuntu 26.04*. **Es wird kein Upgrade eingespielt.** |
 
 **Neue OS-Major-Version:** Grundlage ist eine eingebaute Tabelle der neuesten Versionen (Ubuntu 26.04, Debian 13,
-RHEL/Rocky/Alma/Oracle 10, SLES/Leap 16 – Stand Dezember 2026). Sie lässt sich in Menü **b → 7** anpassen, z. B.
+RHEL/Rocky/Alma/Oracle 10, SLES/Leap 16 – Stand Dezember 2026). Sie lässt sich in Menü **5 → 3 → 7** anpassen, z. B.
 um eine neue Version zu ergänzen oder erst zu melden, wenn Checkmk sie unterstützt. Anzeige jederzeit:
 `updatemanager-checkmk os-majors`, Status-Übersicht und Service *Updatemanager OS-Versionen*.
 
@@ -856,11 +905,11 @@ um eine neue Version zu ergänzen oder erst zu melden, wenn Checkmk sie unterst�
 2. Vorlage **„Beim Empfang einer Webhookanforderung in einem Kanal posten"** wählen, Namen vergeben
    (z. B. *updatemanager-checkmk*), Team und Kanal bestätigen → **Workflow hinzufügen**.
 3. Die angezeigte **URL kopieren** (sie ist geheim – wer sie hat, kann in den Kanal posten).
-4. Auf dem Update-Server: Menü **b → 1**, URL einfügen (Eingabe unsichtbar). Sie wird unter
+4. Auf dem Update-Server: Menü **5 → 3 → 1**, URL einfügen (Eingabe unsichtbar). Sie wird unter
    `~/.config/updatemanager-checkmk/teams-webhook` gespeichert, nicht in der Konfiguration.
 5. Festlegen: nach **jedem** Lauf melden oder **nur bei Fehlern/Hinweisen**; ob auch im Menü gestartete Läufe
    gemeldet werden sollen.
-6. Testnachricht senden (b → 2 oder `updatemanager-checkmk notify-test`).
+6. Testnachricht senden (5 → 3 → 2 oder `updatemanager-checkmk notify-test`).
 
 Ohne eigenes Team (keine Berechtigung, ein Team oder einen Kanal anzulegen): In der Workflows-App nach **Webhook**
 suchen und die Chat-Vorlage nehmen (Name je nach Version, z. B. „Webhookwarnungen an einen Chat senden"). Dann:
@@ -882,11 +931,11 @@ Der Update-Server braucht dafür HTTPS-Zugang zu der Adresse in der Webhook-URL 
    `sudo apt install ./check-mk-agent_*.deb` ausführen.
 2. Den Agenten-Port **6556/TCP** vom Master (bzw. der zuständigen Site) zum Update-Server freigeben.
 3. Im Master: *Setup → Hosts → Add host*, Name/IP des Update-Servers, Site wählen → **Save & run service discovery**.
-4. Auf dem Update-Server: Menü **b → 4**. Das legt den Local Check
+4. Auf dem Update-Server: Menü **5 → 3 → 4**. Das legt den Local Check
    `/usr/lib/check_mk_agent/local/updatemanager_checkmk` an.
 5. Im Master beim Host erneut **Service discovery** → die Services *Updatemanager …* übernehmen →
    **Activate changes**.
-6. Kontrolle: Menü **b → 5** zeigt dieselbe Ausgabe, die der Agent liefert.
+6. Kontrolle: Menü **5 → 3 → 5** zeigt dieselbe Ausgabe, die der Agent liefert.
 
 | Service | OK | WARN | CRIT |
 |---|---|---|---|
@@ -895,7 +944,7 @@ Der Update-Server braucht dafür HTTPS-Zugang zu der Adresse in der Webhook-URL 
 | Updatemanager Systeme | kein System mit Fehler | – | mindestens ein System mit Fehler beim letzten Lauf |
 | Updatemanager Checkmk-Versionen | keine Blockade (zeigt neue Major-Versionen an) | Major-Update blockiert (Grund im Text) | – |
 | Updatemanager Signaturen | keine Ablehnung in den letzten 7 Tagen | – | Datei ohne gültige Herstellersignatur abgelehnt (7 Tage) |
-| Updatemanager Freigaben | Anzahl neu / Test bestanden im Test-Repo | Labortest fehlgeschlagen oder Freigabe wartet länger als *N* Tage | – |
+| Updatemanager Freigaben | Anzahl neu / Test bestanden in Repo 1 | Labortest fehlgeschlagen oder Freigabe wartet länger als *N* Tage | – |
 | Updatemanager OS-Versionen | Info: Systeme mit neuer OS-Major-Version (kein automatisches Upgrade) | – | – |
 | Updatemanager Zeitplan | Info zum Wartungsfenster | – | – |
 
@@ -906,9 +955,9 @@ Der Update-Server braucht dafür HTTPS-Zugang zu der Adresse in der Webhook-URL 
 Nicht zu verwechseln mit dem Labortest: Der **Labormodus** setzt *Kunden-*Testsysteme absichtlich auf einen alten
 Stand. Nur für Testumgebungen. Damit lässt sich prüfen, ob Repo-Sync, Wartungsfenster und Benachrichtigungen
 wirklich alles automatisch aktualisieren. Einschalten im Terminal (aus Sicherheitsgründen nicht in der
-Oberfläche): im Menü **l (Labor) → 4 Labormodus einschalten**. Danach im selben Menü **5 Testsysteme
-zurücksetzen** wählen – oder in der Weboberfläche die neue Seite **Labor** öffnen. Nach dem Test wieder
-**l → 4** zum Ausschalten. (Alternativ per Befehl: `updatemanager-checkmk lab on` / `lab off`.)
+Oberfläche): Menü **5 → 6 → 2** (Werkzeuge → Labormodus einschalten). Danach im selben Menü **3 Testsysteme
+zurücksetzen** wählen – oder in der Weboberfläche die Seite **Labor** öffnen. Nach dem Test wieder
+**5 → 6 → 2** zum Ausschalten. (Alternativ per Befehl: `updatemanager-checkmk lab on` / `lab off`.)
 
 **Was zurückgesetzt wird** (Systeme frei wählbar, Kunden zuerst, Master zuletzt):
 
@@ -929,24 +978,21 @@ Kommandozeile: `lab-versions` zeigt die älteren Versionen,
 
 ## Weboberfläche
 
-Alles, was das Menü kann, gibt es auch im Browser: Übersicht mit dem Master oben und den Kunden darunter
-(Version von VM und Remote Site, offene Updates und Zielversion), Verbindungen mit Details (Kunden, Master,
-Labor-Systeme, Update-Kanal), **Freigaben**, Repository mit allen geladenen Checkmk-Paketen und OS-Ständen,
-Läufe mit Live-Ausgabe, Zeitplan, Einstellungen und diese Hilfe.
+Alles, was das Menü kann, gibt es auch im Browser. Die Navigation folgt denselben Aufgaben wie das Terminal-Menü:
 
-**Seite Freigaben** – alles zu Test-Repo (Repo 1) und Freigabe-Repo (Repo 2) an einer Stelle:
-
-| Bereich | Inhalt |
+| Seite | Inhalt |
 |---|---|
-| Checkmk | je Version: Status, Labortest (mit Details je Labor-System), Freigabe (wer, wann, mit/ohne Test), in welchem Repo, welche Systeme sie betrifft, nächster Schritt; Knöpfe **Freigeben**, **Zurückziehen**, **Labortest**, **Testergebnis**, Verlauf |
-| je Betriebssystem | aktueller Stand im Test- und im Freigabe-Repo, alle Stände mit Änderungen (Pakete, neuer Kernel) und denselben Knöpfen |
-| Labor-Systeme | Liste, anlegen, letzte Labortests |
-| Export und Import | Archive erstellen, herunterladen, löschen, importieren (Upload mit Fortschritt) |
-| Regeln … | Freigabe-Regeln (Checkmk, OS, je Betriebssystem), Labortest, Teams-Meldungen, Aufbewahrung |
+| **Übersicht** | oben **Wartet auf dich** (Freigaben, fehlgeschlagene Tests, nächstes Wartungsfenster), offene Einrichtung, dann der Master und darunter die Kunden (Version von VM und Remote Site, offene Updates, Zielversion) |
+| **Freigaben** | Reiter **Repo 1 & Repo 2** (beide Repos untereinander, je Eintrag Status, Labortest mit Details, nächster Schritt und die Knöpfe **Freigeben**, **Labortest**, **Testergebnis**, **Zurückziehen**), **Labor** (Labor-Systeme, letzte Labortests), **Export & Import**, **Regeln** (Voreinstellungen, im Detail: Freigabe-Regeln, Labortest, Teams-Meldungen, Aufbewahrung) |
+| **Systeme** | Master, Kunden und Labor-Systeme in einer Liste; ein Klick zeigt Details, Verlauf und Aktionen; **Kunden anlegen**, **Labor-System anlegen** |
+| **Läufe & Logs** | laufende und frühere Läufe mit Live-Ausgabe |
+| **Zeitplan** | Wartungsfenster und Repo-Sync |
+| **Einstellungen** | **Repository & Spiegel** (Checkmk-Pakete, Betriebssysteme, ältere Stände, Speicherplatz), Checkmk, Repo-Optionen, SSH & Tunnel, Benachrichtigungen, Weboberfläche & Konto |
+| **Hilfe** | diese Hilfe |
 
 Ohne bestandenen Test verlangt **Freigeben** eine Bestätigung und eine Begründung (steht im Freigabe-Protokoll).
 Als „wer“ wird der angemeldete Benutzer der Weboberfläche eingetragen. Die Zahl neben **Freigaben** in der
-Navigation zeigt, wie viele Stände auf einen Test oder eine Freigabe warten.
+Navigation zeigt, wie viele Einträge in Repo 1 auf einen Test oder eine Freigabe warten.
 Sie ist optional – das Terminal-Menü und der Zeitplan funktionieren unabhängig davon.
 
 ### Einschalten
@@ -957,7 +1003,7 @@ updatemanager-checkmk web on
 
 Beim ersten Mal wird ein Benutzer mit Passwort (mind. 10 Zeichen) angelegt. Die Oberfläche läuft als Dienst
 `updatemanager-checkmk-web` unter demselben Benutzer wie das Programm. Ausschalten: `web off`.
-Alternativ im Menü unter **w**.
+Alternativ im Menü unter **5 → 4**.
 
 ### Öffnen
 
@@ -1000,7 +1046,7 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
   aktualisiert zurücklassen – nur tun, wenn der Lauf wirklich hängt. Ein einzelner Spiegel-Abgleich bricht nach
   4 Stunden ab (Einstellung `repo.sync_timeout_min`). Ein Neustart des Dienstes
   (`sudo systemctl restart updatemanager-checkmk-web`) beendet ebenfalls einen laufenden Vorgang.
-- Während ein Lauf das Repository sperrt, zeigt die Seite **Repository** den Stand vom letzten Abgleich.
+- Während ein Lauf das Repository sperrt, zeigen **Freigaben** und **Einstellungen → Repository & Spiegel** den Stand vom letzten Abgleich.
 - Es läuft immer nur ein Vorgang gleichzeitig. Läuft gerade einer aus dem Zeitplan oder im Terminal, zeigt die
   Oberfläche das oben an und startet nichts Neues.
 - Der Schalter **Testmodus** oben rechts gilt für alle Aktionen: Updates, Downloads und Löschungen werden dann
@@ -1016,21 +1062,17 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 
 | Menü | Inhalt |
 |---|---|
-| 1 Status | pro System: Betriebssystem, offene OS-Updates, Checkmk-Version und was der nächste Lauf tut; blockierte Major-Updates mit Grund; Repo-Stände je OS |
-| 2 Kunden | anlegen, bearbeiten, (de)aktivieren, vorbereiten, testen, einzeln aktualisieren, löschen |
-| 3 Master | bearbeiten, REST-API testen, vorbereiten, testen |
+| (oben) | **Wartet auf dich**: was eine Handlung braucht, mit dem Menü, in dem es weitergeht; nächstes Wartungsfenster |
+| e | Einrichtung abschließen (nur solange etwas offen ist) |
+| 1 Übersicht | pro System: Betriebssystem, offene OS-Updates, Checkmk-Version und was der nächste Lauf tut; blockierte Major-Updates mit Grund; Repo 1 und Repo 2 |
+| f Freigaben | Repo 1 und Repo 2 untereinander · **1** freigeben · **2** Labortest starten · **3** Testergebnis eintragen · **4** Freigabe zurückziehen · **5** Regeln (Voreinstellungen) · **6** Aufbewahrung · **7** Labortest-Einstellungen · **8** ältere Stände und Verlauf · **x** Export/Import |
+| 2 Systeme | Tabelle aller Systeme (Master, Kunden, Labor) · **n** Kunden anlegen · **l** Labor-System anlegen · Nummer → System: **1** bearbeiten, **2** (de)aktivieren, **3** Verbindung testen, **4** vorbereiten, **5** erfassen, **6/7** OS-/Checkmk-Update (Kunden), **9** löschen; beim Master **2** REST-API testen |
+| 3 Updates jetzt | **1** Vorprüfung · **2** OS-Update · **3** Checkmk-Update · **4** kompletter Wartungslauf · **5** einzelnes System (→ Menü 2) |
 | 4 Zeitplan | Wartungsfenster (Tage, Uhrzeit, Zeitzone), Parallelität, Downtime-Dauer, Timer an/aus |
-| 5 SSH & Tunnel | Service-User, Schlüssel, Jumphost, Tunnel- und Repo-Port |
-| 6 Repository | synchronisieren, Systeme erfassen, OS-Stände (Freigabe/Rollback), Checkmk-Versionen, Betriebssysteme/Spiegel/Herstellerschlüssel, Einstellungen, 9 Checkmk-Pakete anzeigen/löschen |
-| f Freigaben | Übersicht beider Repos, Checkmk-Version bzw. OS-Stand freigeben, Testergebnis eintragen, Freigabe zurückziehen, Regeln, Aufbewahrung, Labortest, **x** Export/Import |
-| 7 Updates | Vorprüfung, OS-/Checkmk-Update aller Systeme, kompletter Lauf, Edition wechseln |
-| 8 Logs | Protokolle der Läufe |
-| 9 System | Update-Server prüfen/einrichten, Assistent |
-| b | Benachrichtigungen: Teams-Kanal, Checkmk-Services |
-| w | Weboberfläche: ein/aus, Benutzer, Adresse, HTTPS |
-| l | Labor: Labor-Systeme verwalten, Labortest starten und einstellen; Labormodus (nur Testumgebung) |
+| 5 Einstellungen | **1** Repository & Spiegel (aktualisieren, Systeme erfassen, OS-Stände/Rollback, aufräumen, Checkmk-Versionen, Betriebssysteme/Spiegel/Herstellerschlüssel, Einstellungen, Checkmk-Pakete) · **2** SSH & Tunnel · **3** Benachrichtigungen · **4** Weboberfläche · **5** Update-Server prüfen/einrichten, Assistent · **6** Werkzeuge (Edition wechseln, Labormodus) |
+| 6 Logs | Protokolle der Läufe |
+| h | Hilfe nach Kapiteln · **?** in jedem Menü: kurze Erklärung der Punkte |
 | t | Testmodus (Dry-Run) ein/aus |
-| h | Hilfe nach Kapiteln |
 
 ---
 
@@ -1050,8 +1092,8 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 └── vorbereitung/               erzeugte Vorbereitungs-Skripte                   – nicht im Git
 
 /srv/repo/aptly/                aptly-Datenbank, Paket-Pool, veröffentlichtes Repo (public/)
-/srv/repo/aptly/public/         Freigabe-Repo (Repo 2): Spiegel, checkmk/, rpm/, freigaben/ (signierte Protokolle)
-/srv/repo/aptly/public/test/    Test-Repo (Repo 1), gleicher Aufbau
+/srv/repo/aptly/public/         Repo 2 (Freigabe): Spiegel, checkmk/, rpm/, freigaben/ (signierte Protokolle)
+/srv/repo/aptly/public/test/    Repo 1 (Test), gleicher Aufbau
 /srv/repo/aptly/public/rpm/     rpm-Spiegel je Profil (current -> Snapshot) und Checkmk-rpm-Repos
 /srv/repo/rpm-mirror/           Arbeitsverzeichnis der rpm-Spiegel
 /srv/repo/checkmk/<profil>/     geprüfte Checkmk-Pakete je Betriebssystem (Ablage)
@@ -1078,7 +1120,7 @@ Auf Labor-Systemen:
 2. `updatemanager-checkmk` starten → der Assistent richtet das neue System ein.
    Optional `conf/config.json` aus der Testumgebung mitnehmen und anpassen (Adressen, Kunden).
 3. **Neu erzeugt** werden: SSH-Schlüssel, GPG-Repo-Schlüssel, Automation-Secret (eigener User im Produktiv-Master).
-4. Repo-Daten werden **nicht** kopiert: Menü 6 → 2 → 1 lädt sie neu.
+4. Repo-Daten werden **nicht** kopiert: Menü 5 → 1 → 1 lädt sie neu.
 5. Alle Systeme mit dem neuen Vorbereitungs-Skript vorbereiten (neue Schlüssel!).
 6. Vorprüfung, Testlauf im Testmodus, dann den Zeitplan aktivieren.
 
@@ -1115,10 +1157,10 @@ Danach neu installieren wie im Schnellstart beschrieben.
 - `svc-update` hat nur sudo auf `apt-get`, `omd` und `reboot` und meldet sich nur per Schlüssel an.
   Hinweis: `omd` und `apt-get` sind trotzdem mächtig. Der Schutz liegt vor allem am Schlüssel.
 - Die Satelliten öffnen **keine** Verbindung nach außen. Der Tunnel besteht nur während eines Laufs.
-- Zwei eigene GPG-Schlüssel: Test-Repo und Freigabe-Repo. Neue Schlüssel bekommen eine zufällige Passphrase im
+- Zwei eigene GPG-Schlüssel: Repo 1 (Test) und Repo 2 (Freigabe). Neue Schlüssel bekommen eine zufällige Passphrase im
   Secrets-Verzeichnis. Ein Freigabe-Schlüssel aus einer Version vor 0.4.7 bleibt ohne Passphrase (sonst müssten alle
   Systeme neu vorbereitet werden).
-- Kunden im Kanal „Freigegeben“ vertrauen nur dem Freigabe-Schlüssel und bekommen nur Freigegebenes. Ins Repo kommen nur Pakete mit gültiger Signatur des Herstellers (Checkmk, rpm-Distributionen) bzw. aus signierten Release-Dateien (apt) – siehe „Signaturprüfung“.
+- Kunden im Kanal „nur Freigegebenes“ vertrauen nur dem Freigabe-Schlüssel und bekommen nur Freigegebenes. Ins Repo kommen nur Pakete mit gültiger Signatur des Herstellers (Checkmk, rpm-Distributionen) bzw. aus signierten Release-Dateien (apt) – siehe „Signaturprüfung“.
 - Secrets liegen nur in `~/.config/updatemanager-checkmk/` (Rechte 600), nie in `conf/` oder im Git.
 - Importe vertrauen nur den eigenen Repo-Schlüsseln oder einem ausdrücklich angegebenen Fingerabdruck; jedes Paket
   wird dabei erneut gegen die Herstellersignatur bzw. die signierte Paketliste geprüft.
@@ -1130,44 +1172,46 @@ Danach neu installieren wie im Schnellstart beschrieben.
 | Meldung | Ursache / Lösung |
 |---|---|
 | `Release file … is not valid yet` | Uhr auf dem Satelliten falsch → NTP einrichten, Vorprüfung zeigt die Abweichung |
-| `Repo über Tunnel nicht erreichbar` | nginx läuft nicht / Repo noch nicht veröffentlicht (Menü 9 → Prüfen) · Port 3142 auf dem Satelliten belegt (alter Tunnel) · `AllowTcpForwarding no` |
+| `Repo 2 (Freigabe) über Tunnel nicht erreichbar` | nginx läuft nicht / Repo noch nicht veröffentlicht (Menü 5 → 5 → 1) · Port 3142 auf dem Satelliten belegt (alter Tunnel) · `AllowTcpForwarding no` |
+| `Repo 1 (Test) über Tunnel nicht erreichbar` | nur Labor/„auch Ungetestetes“: nginx kennt Repo 1 noch nicht (Menü 5 → 5 → 2) · Port 3143 auf dem Satelliten belegt |
+| „Repo 1 fehlt in den Paketquellen (Vorbereitung älter als 0.5.1)“ | Labor-System bzw. Kanal „auch Ungetestetes“ – Vorbereitung erneut ausführen (Menü 2 → System → 4) |
 | `sudo-Rechte … fehlen` | Vorbereitungs-Skript (erneut) ausführen |
 | `SSH nicht erreichbar` | Adresse/Port/Jumphost prüfen · Schlüssel nicht hinterlegt → vorbereiten |
-| `md5 hash mismatch` beim Repo-Sync | Ubuntu-Server synchronisiert gerade → wird automatisch wiederholt (Menü 6 → 7: Wiederholungen) |
+| `md5 hash mismatch` beim Repo-Sync | Ubuntu-Server synchronisiert gerade → wird automatisch wiederholt (Menü 5 → 1 → 7: Wiederholungen) |
 | `deferred due to phasing` | betrifft nur manuelles apt – updatemanager-checkmk nimmt Phased Updates mit |
 | Livestatus `unknown ca` / `EOF occurred` | CA der Remote Site im Master hinterlegen (siehe oben) |
-| REST-API `HTTP 401` | Automation-User/Secret falsch → Menü 3 → Bearbeiten |
-| Checkmk-Update fehlgeschlagen | automatischer Rollback aus `~svc-update/updatemanager-backups/` · Log in Menü 8 · `omd update` von Hand prüfen |
+| REST-API `HTTP 401` | Automation-User/Secret falsch → Menü 2 → Master → 1 |
+| Checkmk-Update fehlgeschlagen | automatischer Rollback aus `~svc-update/updatemanager-backups/` · Log in Menü 6 · `omd update` von Hand prüfen |
 | `Es läuft bereits ein anderer … Vorgang` | ein Lauf ist aktiv (Timer?) · sonst `state/run.lock` prüfen |
 | „Major … blockiert“ | Grund steht dabei: OS wird von der neuen Version nicht unterstützt (OS-Upgrade nötig), Mindest-Patchstand nicht erreicht, Site auf anderem Zweig, falsche Edition |
-| „Kein aktives Repo-Profil“ | System neu erfasst, aber Spiegel noch nicht synchronisiert (Menü 6 → 1) oder Profil deaktiviert/ohne URLs (Menü 6 → 7) |
-| rpm-Spiegel schlägt fehl | `dnf`/`createrepo_c`/`rpmkeys` installiert (Menü 9 → 2)? Repo-URL erreichbar? Bei RHEL/SLES Zugangsdaten/Token |
-| „nicht im Freigabe-Repo“ / „noch nicht freigegeben“ | Version bzw. Stand liegt nur im Test-Repo – freigeben (Menü f) oder Regeln prüfen (Menü f → 6) |
-| Vorprüfung: „vertraut dem Test-Repo nicht“ | System im Kanal Sofort/Labor, aber mit altem Vorbereitungs-Skript – Vorbereitung erneut ausführen |
-| Test-Repo per HTTP nicht erreichbar | nginx kennt den Port des Test-Repos noch nicht – Menü 9 → 2 (System einrichten) |
+| „Kein aktives Repo-Profil“ | System neu erfasst, aber Spiegel noch nicht synchronisiert (Menü 5 → 1 → 1) oder Profil deaktiviert/ohne URLs (Menü 5 → 1 → 7) |
+| rpm-Spiegel schlägt fehl | `dnf`/`createrepo_c`/`rpmkeys` installiert (Menü 5 → 5 → 2)? Repo-URL erreichbar? Bei RHEL/SLES Zugangsdaten/Token |
+| „nicht in Repo 2“ / „noch nicht freigegeben“ | Version bzw. Stand liegt nur in Repo 1 – freigeben (Menü f → 1) oder Regeln prüfen (Menü f → 5) |
+| Vorprüfung: „vertraut Repo 1 nicht“ | System im Kanal „auch Ungetestetes“ bzw. Labor, aber mit altem Vorbereitungs-Skript – Vorbereitung erneut ausführen |
+| Repo 1 per HTTP nicht erreichbar | nginx kennt den Port von Repo 1 noch nicht – Menü 5 → 5 → 2 (Update-Server einrichten) |
 | `SIGNATUR UNGUELTIG` | Datei wurde abgelehnt (Teams-Meldung, `quarantaene/abgelehnt/`). Ursache: beschädigter Download, neuer Herstellerschlüssel oder Manipulation. Der bisherige Stand bleibt aktiv; der nächste Sync lädt neu |
 | „kein Signaturschluessel des Herstellers hinterlegt“ | rpm-Profil ohne Schlüssel – `vendor-keys import PROFIL DATEI` (siehe „Signaturprüfung“) |
 | „unbekannter Fingerabdruck“ | Der geladene Schlüssel passt nicht zum festgehaltenen. Auf der Seite des Herstellers prüfen, dann bewusst importieren |
 | „Signaturpruefung nicht moeglich“ | `gpg`/`rpmkeys` fehlen oder der Checkmk-Schlüssel ist nicht ladbar (download.checkmk.com erreichbar?) – es wird nichts übernommen und nichts ausgerollt |
 | Vorprüfung: „Checkmk-Signaturschluessel fehlt“ | rpm-System mit Vorbereitung vor 0.4.6 – Vorbereitung erneut ausführen |
 | Labortest „nicht möglich“ / *Test abgebrochen* | Labor-System nicht erreichbar, falsche Edition, oder es steht schon auf der Version und lässt sich nicht zurücksetzen (kein Backup des Produktivstands, über Zweige nur mit Basis-Backup). Labor-Site von Hand auf den Produktivstand bringen, dann `labtest checkmk VERSION` |
-| Labortest: „Weboberflaeche antwortet nicht“ | Apache der Site läuft nicht oder nur HTTPS ohne `curl` auf dem Labor-System – Site prüfen oder die Prüfung in Menü l → 3 abschalten |
+| Labortest: „Weboberflaeche antwortet nicht“ | Apache der Site läuft nicht oder nur HTTPS ohne `curl` auf dem Labor-System – Site prüfen oder die Prüfung in Menü f → 7 abschalten |
 | Import: „diesem Schluessel wird nicht vertraut“ | Export eines anderen Update-Servers – Fingerabdruck abgleichen und mit `--schluessel` (bzw. im Import-Dialog) angeben |
 | Import: „passt nicht zur signierten Paketliste“ | Archiv beschädigt oder verändert – der OS-Stand wird nicht übernommen; Archiv neu erstellen bzw. übertragen |
 | Upload bricht ab | Verbindung (SSH-Tunnel) unterbrochen oder zu wenig Platz unter `/srv/repo` – große Archive besser per scp kopieren und `repo-import` im Terminal |
-| Labortest: „Updates sind danach noch offen“ | Paketquelle des Labor-Systems zeigt nicht nur auf das Test-Repo, oder Pakete werden zurückgehalten (`apt-mark showhold`) |
+| Labortest: „Updates sind danach noch offen“ | Paketquellen des Labor-Systems zeigen nicht nur auf Repo 1 und Repo 2 (Vorbereitung erneut ausführen), oder Pakete werden zurückgehalten (`apt-mark showhold`) |
 
-Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 8) · Timer: `systemctl list-timers 'updatemanager-checkmk-*'`
+Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 6) · Timer: `systemctl list-timers 'updatemanager-checkmk-*'`
 · Ausgabe des Zeitplans: `journalctl -u updatemanager-checkmk-zeitplan`
 
 ---
 
-## Grenzen (Stand 0.5.0)
+## Grenzen (Stand 0.5.1)
 
 - **OS-Release-Upgrades** (z. B. Ubuntu 22.04 → 24.04) bleiben manuell – der Update-Manager meldet nur, wo eine
   neue Major-Version verfügbar ist.
 - Export: je Betriebssystem der aktuell veröffentlichte Stand (keine älteren Stände). Ein Import legt einen neuen
-  Stand an; das Freigabe-Repo des Ziels ändert sich nur mit `--repo freigabe`.
+  Stand an; Repo 2 des Ziels ändert sich nur mit `--repo freigabe`.
 - Der Labortest prüft Update, Dienste, Weboberfläche und optional die REST-API. Fachliche Tests (z. B. ob alle
   Checks eines Kunden laufen) ersetzt er nicht – dafür gibt es die Wartezeit und das manuelle Testergebnis.
 - Debian, EL-Familie und SUSE sind eingebaut, aber noch nicht an echten Systemen getestet.

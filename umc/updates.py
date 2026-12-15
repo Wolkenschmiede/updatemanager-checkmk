@@ -283,7 +283,7 @@ class Updater:
                 rc, out = self.remote.out(t, probe, tunnel=True, timeout=60)
                 if rc != 0 or " 200" not in out:
                     errs.append(f"{label} über Tunnel nicht erreichbar ({(out.splitlines() or ['rc ' + str(rc)])[0][:60]})"
-                                " – Repo synchronisiert? Update-Server eingerichtet (Menü 5 -> 5)?")
+                                " – Repo synchronisiert? Update-Server eingerichtet (Menü 5 → 5 → 2)?")
         if prof and not self.dry:
             tport = self.cfg["repo"].get("test_tunnel_port", 3143)
             rc, _ = self.remote.out(t, f"grep -rqs '127.0.0.1:{tport}' /etc/apt/sources.list.d /etc/yum.repos.d "
@@ -302,11 +302,11 @@ class Updater:
             prod_k, test_k = (self.cfg["repo"].get("gpg_key") or "").upper(), \
                 (self.cfg["repo"].get("test_gpg_key") or "").upper()
             if repo_kind(t) == TEST and test_k and test_k not in trust:
-                errs.append(f"vertraut dem Test-Repo nicht (Kanal {channel_of(t)}) – Vorbereitung erneut ausführen")
+                errs.append(f"vertraut Repo 1 nicht (Kanal {channel_of(t)}) – Vorbereitung erneut ausführen")
             if repo_kind(t) == PROD and test_k and test_k in trust:
-                warns.append("vertraut auch dem Test-Repo, ist aber im Kanal 'Freigabe' – Vorbereitung erneut ausführen")
+                warns.append("vertraut auch Repo 1, ist aber im Kanal 'nur Freigegebenes' – Vorbereitung erneut ausführen")
             if prod_k and prod_k not in trust:
-                warns.append("Schlüssel des Freigabe-Repos fehlt auf dem System – Vorbereitung erneut ausführen")
+                warns.append("Schlüssel von Repo 2 fehlt auf dem System – Vorbereitung erneut ausführen")
         if info["family"] != "apt" and need_site and t.get("site"):
             # ab 0.4.6 prueft das Zielsystem auch die Checkmk-Signatur (Schluessel kommt mit der Vorbereitung)
             rc, _ = self.remote.out(t, f"test -s {CMK_KEY_RPM}")
