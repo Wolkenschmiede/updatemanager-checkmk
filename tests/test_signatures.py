@@ -324,18 +324,19 @@ class ConfigAndScriptTest(unittest.TestCase):
     @unittest.skipUnless(have("bash"), "bash fehlt")
     def test_prepare_script(self):
         from umc import setup
+        from umc import keys
         cfg = make_cfg(HOME_DIR / "prep")
-        orig = (setup.pubkey, Repo.export_key, Repo.checkmk_public_key)
+        keys.create(cfg, keys.PROD, Log(echo=False))
+        orig = (setup.pubkey, Repo.checkmk_public_key)
         setup.pubkey = lambda c: "ssh-ed25519 AAAATEST test"
-        Repo.export_key = lambda self: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nREPO\n-----END PGP PUBLIC KEY BLOCK-----"
         Repo.checkmk_public_key = lambda self: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nCMK\n-----END PGP PUBLIC KEY BLOCK-----"
         try:
             path = setup.prepare_script(cfg, {"name": "kunde-test", "host": "192.0.2.1"}, Log(echo=False))
         finally:
-            setup.pubkey, Repo.export_key, Repo.checkmk_public_key = orig
+            setup.pubkey, Repo.checkmk_public_key = orig
         text = path.read_text()
         self.assertNotIn("@@", text)
-        self.assertIn('echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=file://$KEYFILE_RPM file://$KEYFILE_CMK"', text)
+        self.assertIn('echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=$RPM_KEYS file://$KEYFILE_CMK"', text)
         self.assertIn("pkg_gpgcheck=1", text)
         self.assertIn("/etc/pki/rpm-gpg/RPM-GPG-KEY-checkmk", text)
         r = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)

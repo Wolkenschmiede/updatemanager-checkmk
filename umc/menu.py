@@ -7,8 +7,9 @@ from .cmkapi import CheckmkAPI
 from .common import (CONF_FILE, LOG_DIR, Log, bold, dim, green, load_state, now, red, run, run_lock, sudo_write, update_state, vbase, vparse,
                      weekdays_de, yellow)
 from .remote import Remote
+from .keys import PROD, TEST
 from .repo import Repo
-from .ui import Abort, ask, ask_int, ask_yes, header, menu, page, pause, table
+from .ui import Abort, ask, ask_choice, ask_int, ask_yes, header, menu, page, pause, table
 from .updates import Updater
 
 
@@ -142,11 +143,15 @@ def status_view(ctx, wait=True):
         print(yellow(f"  ! {b}"))
 
     print()
+    from .release import fmt_snapshot
     for p in repo.profiles():
-        cur = repo.current_snapshot(p)
-        vers = repo.repo_versions(p)
-        print(f"  Repo {p['id']:<18} Stand: {cur or red('noch nicht veroeffentlicht')}   "
+        cur, tcur = repo.current_snapshot(p, PROD), repo.current_snapshot(p, TEST)
+        vers, tvers = repo.repo_versions(p, PROD), repo.repo_versions(p, TEST)
+        print(f"  Freigabe {p['id']:<18} Stand: {fmt_snapshot(cur) if cur else red('noch nicht veroeffentlicht')}   "
               f"Checkmk: {', '.join(vers) or dim('keine')}")
+        neu = [v for v in tvers if v not in vers]
+        if tcur != cur or neu:
+            print(dim(f"  Test     {p['id']:<18} Stand: {fmt_snapshot(tcur)}   Checkmk zusaetzlich: {', '.join(neu) or '–'}"))
     ls = st.get("last_sync")
     if ls:
         print(f"  Letzter Repo-Sync:     {ls['time'][:16].replace('T', ' ')}")
@@ -410,15 +415,18 @@ def repo_menu(ctx):
         log, remote, api, repo, upd = ctx.tools()
         log.echo = False
         info = []
+        from .release import fmt_snapshot
         for p in repo.profiles():
-            info.append(f"{p['id']:<18} {p['label']:<28} Stand: {repo.current_snapshot(p) or red('–')}  "
-                        f"Checkmk: {', '.join(repo.repo_versions(p)) or '–'}")
+            info.append(f"{p['id']:<18} {p['label']:<28} Freigabe: {fmt_snapshot(repo.current_snapshot(p, PROD))}  "
+                        f"Checkmk: {', '.join(repo.repo_versions(p, PROD)) or '–'}")
+            info.append(dim(f"{'':<18} {'':<28} Test:     {fmt_snapshot(repo.current_snapshot(p, TEST))}  "
+                            f"Checkmk: {', '.join(repo.repo_versions(p, TEST)) or '–'}"))
         info = info or [red("Noch keine Betriebssysteme erfasst – Punkt 2 ausfuehren.")]
         info.append(dim(f"Checkmk-Edition: {ctx.cfg['checkmk']['edition']}   apt-Umfang: {ctx.cfg['repo']['filter_mode']}"))
         k = menu("Repository", [
             ("1", "Jetzt aktualisieren (Systeme erfassen, Checkmk pruefen, Spiegel synchronisieren)"),
             ("2", "Systeme erfassen (OS, Pakete, Checkmk-Version)"),
-            ("3", "Repo-Staende anzeigen / Rollback"),
+            ("3", "OS-Staende anzeigen / im Freigabe-Repo veroeffentlichen (Rollback)"),
             ("4", "Alte Repo-Staende aufraeumen"),
             ("5", "Checkmk: nach neuen Versionen suchen (Patch + Major)"),
             ("6", "Checkmk: bestimmte Version laden"),
@@ -437,17 +445,31 @@ def repo_menu(ctx):
             if not p:
                 pause()
                 continue
-            snaps, cur = repo.snapshots(p), repo.current_snapshot(p)
+            from .release import STATUS, Releases, data, fmt_snapshot
+            snaps = sorted(set(repo.snapshots(p, TEST)) | set(repo.snapshots(p, PROD) if p["family"] != "apt" else []),
+                           key=lambda x: repo.snapshot_time(p, x) or "")
+            cur, tcur = repo.current_snapshot(p, PROD), repo.current_snapshot(p, TEST)
+            entries = data()["os"].get(p["id"], {})
             header(f"Repo-Staende {p['id']}")
-            table(["Nr", "Stand", ""], [[i, s_, green("veroeffentlicht") if s_ == cur else ""]
-                                        for i, s_ in enumerate(snaps, 1)])
-            if snaps and ask_yes("Einen anderen Stand veroeffentlichen (Rollback)?", False):
+            table(["Nr", "Stand", "Status", ""],
+                  [[i, fmt_snapshot(s_), STATUS.get((entries.get(s_) or {}).get("status"), "–"),
+                    (green("Freigabe-Repo ") if s_ == cur else "") + (dim("Test-Repo") if s_ == tcur else "")]
+                   for i, s_ in enumerate(snaps, 1)])
+            if snaps and ask_yes("Einen Stand im Freigabe-Repo veroeffentlichen (Freigabe bzw. Rollback)?", False):
                 n = ask("Nummer", validate=lambda x: None if x.isdigit() and 1 <= int(x) <= len(snaps) else "Nummer")
-                _run_logged(ctx, "repo-rollback", lambda lg, r, a, rp, u: rp.rollback(p, snaps[int(n) - 1]))
+                snap = snaps[int(n) - 1]
+                e = entries.get(snap) or {}
+                untested = e.get("status") != "test_ok" and not e.get("release")
+                if untested and not ask_yes("Dieser Stand wurde nie getestet oder freigegeben. Trotzdem freigeben?",
+                                            False):
+                    continue
+                _run_logged(ctx, "freigabe", lambda lg, r, a, rp, u: Releases(rp).release_os(
+                    p["id"], snap, allow_untested=True, comment="Menue Repository -> Staende"))
             else:
                 pause()
         elif k == "4":
-            _run_logged(ctx, None, lambda lg, r, a, rp, u: all(rp.cleanup_snapshots(p) >= 0 for p in rp.profiles()))
+            from .release import Releases
+            _run_logged(ctx, None, lambda lg, r, a, rp, u: Releases(rp).cleanup_all() >= 0)
         elif k == "5":
             def chk(lg, r, a, rp, u):
                 v = master_version(ctx.cfg, a, u)
@@ -619,22 +641,27 @@ def master_version(cfg, api, upd):
 
 
 def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
-    """Taeglicher Lauf: Systeme erfassen, neue Checkmk-Versionen laden, Spiegel synchronisieren."""
+    """Taeglicher Lauf: Systeme erfassen, neue Checkmk-Versionen und OS-Staende ins Test-Repo laden,
+    automatische Freigaben pruefen, aufraeumen."""
     from .notify import Notifier
+    from .release import Releases
     log.step("Systeme erfassen")
     upd.inventory_all()
     unreachable = [n for n, (st, _) in (upd.reports[-1][1].items() if upd.reports else []) if st is False]
+    rel = Releases(repo)
+    rel.migrate()
     log.step("Herstellersignaturen pruefen (Checkmk-Pakete in Ablage und Repo)")
     sig_bad = repo.verify_store()
     log.step("Checkmk-Versionen pruefen")
     errs_before = log.errors
     res = repo.check_checkmk(master_version(cfg, api, upd))
     cmk_failed = log.errors > errs_before
-    log.step("Spiegel synchronisieren")
+    log.step("Spiegel synchronisieren (neue Staende ins Test-Repo)")
     ok = repo.sync()
-    if cfg["checkmk"].get("repo_cleanup", True):
-        log.step("Checkmk-Pakete bereinigen")
-        repo.cleanup_checkmk()
+    log.step("Freigaben pruefen (automatische Freigabe nach den Regeln)")
+    released = rel.auto_release()
+    log.step("Aufraeumen (Aufbewahrung je Repo)")
+    rel.cleanup_all()
     if not repo.dry:
         update_state(lambda s: s.update({"repo_sync_result": {"time": now().isoformat(timespec="seconds"), "ok": ok}}))
     if not repo.dry:
@@ -647,7 +674,7 @@ def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
             s.setdefault("checkmk_plan", {}).update({"time": now().isoformat(timespec="seconds"), "blocked": blocked})
         update_state(_save)
     nt = Notifier(cfg, log, repo.dry)
-    nt.new_majors([m for m in res.get("majors", []) if m in repo.all_versions()])
+    nt.new_majors([m for m in res.get("majors", []) if m in repo.all_versions(TEST)])
     repo.flush_sig_alerts()             # eigene, sofortige Meldung (unabhaengig von 'nur bei Problemen')
     problems = []
     if sig_bad < 0:
@@ -924,7 +951,8 @@ def main_menu(ctx, show_help):
                 return 0
             {"1": status_view, "2": customers_menu, "3": master_menu, "4": schedule_menu,
              "5": ssh_menu, "6": repo_menu, "7": updates_menu, "8": logs_menu,
-             "9": system_menu, "b": notify_menu, "w": web_menu, "l": lab_menu}.get(k, lambda c: None)(ctx)
+             "9": system_menu, "b": notify_menu, "w": web_menu, "l": lab_menu,
+             "f": releases_menu}.get(k, lambda c: None)(ctx)
             if k == "e":
                 setup_menu(ctx)
             elif k == "t":
@@ -1020,6 +1048,201 @@ def setup_menu(ctx):
             run_job(ctx, None, lambda lg, r, a, rp, u: u.check_all())
 
 
+def _open_hint():
+    try:
+        from .release import data
+        d = data()
+        n = sum(1 for e in d["checkmk"].values() if e.get("status") in ("neu", "test_ok")) + \
+            sum(1 for lst in d["os"].values() for e in lst.values() if e.get("status") in ("neu", "test_ok"))
+        return yellow(f"  ({n} wartet)") if n else ""
+    except Exception:
+        return ""
+
+
+def releases_menu(ctx):
+    from .cli import print_releases
+    from .release import MODES, Releases, STATUS, cmk_key, data, fmt_snapshot, summary_text
+    while True:
+        cfg = ctx.cfg
+        d = data()
+        open_cm = [e for e in d["checkmk"].values() if e.get("status") in ("neu", "test_ok", "test_fehler", "im_test")]
+        open_os = [(pid, e) for pid, lst in d["os"].items() for e in lst.values()
+                   if e.get("status") in ("neu", "test_ok", "test_fehler", "im_test")]
+        c = cfg["release"]["checkmk"]
+        o = cfg["release"]["os"]
+        info = [f"Checkmk: {MODES[c['mode']]}, Wartezeit {c['wait_days']} Tag(e) – wartend: "
+                + (", ".join(f"{e['version']} ({STATUS[e['status']]})" for e in open_cm) or "nichts"),
+                f"OS:      {MODES[o['mode']]}, Wartezeit {o['wait_days']} Tag(e), ohne Labor-System: {o['ohne_labor']} – "
+                f"wartend: {len(open_os)} Stand/Staende"]
+        k = menu("Freigaben (Test-Repo -> Freigabe-Repo)", [
+            ("1", "Uebersicht beider Repos"),
+            ("2", "Checkmk-Version freigeben"),
+            ("3", "OS-Stand freigeben"),
+            ("4", "Testergebnis von Hand eintragen (selbst getestet)"),
+            ("5", "Freigabe zurueckziehen"),
+            ("6", "Regeln: manuell / nach Test / ungetestet, Wartezeit"),
+            ("7", "Aufbewahrung je Repo (Anzahl, Hoechstalter)"),
+            ("8", "Automatische Freigabe jetzt pruefen"),
+        ], info=info)
+        if k is None:
+            return
+        if k == "1":
+            print_releases(cfg)
+            pause()
+        elif k == "2":
+            cands = sorted([e for e in d["checkmk"].values() if e.get("status") in
+                            ("neu", "test_ok", "test_fehler", "zurueckgezogen")], key=lambda e: vparse(e["version"]))
+            if not cands:
+                print(dim("  Keine Checkmk-Version wartet auf Freigabe."))
+                pause()
+                continue
+            table(["Nr", "Version", "Edition", "Status"], [[i, e["version"], e["edition"], STATUS[e["status"]]]
+                                                          for i, e in enumerate(cands, 1)])
+            n = ask("Nummer (Enter = abbrechen)", "", required=False,
+                    validate=lambda x: None if x.isdigit() and 1 <= int(x) <= len(cands) else "Nummer")
+            if not n:
+                continue
+            e = cands[int(n) - 1]
+            untested = e["status"] != "test_ok"
+            if untested and not ask_yes(f"{e['version']} hat keinen bestandenen Test. Trotzdem freigeben?", False):
+                continue
+            note = ask("Kommentar (optional)", "", required=False)
+            _run_logged(ctx, "freigabe", lambda lg, r, a, rp, u: Releases(rp).release_checkmk(
+                e["edition"], e["version"], comment=note, allow_untested=untested))
+        elif k == "3":
+            p = _choose_profile(Ctx(cfg).tools()[3])
+            if not p:
+                continue
+            lst = sorted(d["os"].get(p["id"], {}).values(), key=lambda e: e["snapshot"], reverse=True)
+            lst = [e for e in lst if e.get("status") not in ("geloescht",)][:10]
+            if not lst:
+                print(dim("  Kein Stand im Test-Repo."))
+                pause()
+                continue
+            table(["Nr", "Stand", "Status", "Aenderungen"],
+                  [[i, fmt_snapshot(e["snapshot"]), STATUS.get(e["status"], e["status"]),
+                    summary_text(e)] for i, e in enumerate(lst, 1)])
+            n = ask("Nummer (Enter = abbrechen)", "", required=False,
+                    validate=lambda x: None if x.isdigit() and 1 <= int(x) <= len(lst) else "Nummer")
+            if not n:
+                continue
+            e = lst[int(n) - 1]
+            untested = e["status"] != "test_ok"
+            if untested and not ask_yes("Dieser Stand hat keinen bestandenen Test. Trotzdem freigeben?", False):
+                continue
+            note = ask("Kommentar (optional)", "", required=False)
+            _run_logged(ctx, "freigabe", lambda lg, r, a, rp, u: Releases(rp).release_os(
+                p["id"], e["snapshot"], comment=note, allow_untested=untested))
+        elif k == "4":
+            kind = ask_choice("Wofuer?", [("checkmk", "Checkmk-Version"), ("os", "OS-Stand")], "checkmk")
+            if kind == "checkmk":
+                cands = sorted([e for e in d["checkmk"].values() if e.get("status") in OPEN_ST],
+                               key=lambda e: vparse(e["version"]))
+                if not cands:
+                    print(dim("  Nichts offen."))
+                    pause()
+                    continue
+                table(["Nr", "Version", "Status"], [[i, e["version"], STATUS[e["status"]]] for i, e in enumerate(cands, 1)])
+                n = ask("Nummer", validate=lambda x: None if x.isdigit() and 1 <= int(x) <= len(cands) else "Nummer")
+                e = cands[int(n) - 1]
+                good = ask_yes("Test bestanden?", True)
+                note = ask("Kommentar (was wurde getestet?)", "manuell getestet")
+                Releases(Ctx(cfg).tools()[3]).set_test("checkmk", cmk_key(e["edition"], e["version"]), good, comment=note)
+            else:
+                p = _choose_profile(Ctx(cfg).tools()[3])
+                if not p:
+                    continue
+                lst = [e for e in sorted(d["os"].get(p["id"], {}).values(), key=lambda e: e["snapshot"], reverse=True)
+                       if e.get("status") in OPEN_ST][:10]
+                if not lst:
+                    print(dim("  Nichts offen."))
+                    pause()
+                    continue
+                table(["Nr", "Stand", "Status"], [[i, fmt_snapshot(e["snapshot"]), STATUS[e["status"]]]
+                                                  for i, e in enumerate(lst, 1)])
+                n = ask("Nummer", validate=lambda x: None if x.isdigit() and 1 <= int(x) <= len(lst) else "Nummer")
+                e = lst[int(n) - 1]
+                good = ask_yes("Test bestanden?", True)
+                note = ask("Kommentar (was wurde getestet?)", "manuell getestet")
+                Releases(Ctx(cfg).tools()[3]).set_test(p["id"], e["snapshot"], good, comment=note)
+            print(green("Eingetragen."))
+            pause()
+        elif k == "5":
+            kind = ask_choice("Was zurueckziehen?", [("checkmk", "Checkmk-Version"), ("os", "OS-Stand")], "checkmk")
+            note = ask("Grund", "")
+            if kind == "checkmk":
+                rel = sorted([e for e in d["checkmk"].values() if e.get("status") == "freigegeben"],
+                             key=lambda e: vparse(e["version"]))
+                if not rel:
+                    continue
+                table(["Nr", "Version", "Edition"], [[i, e["version"], e["edition"]] for i, e in enumerate(rel, 1)])
+                n = ask("Nummer", validate=lambda x: None if x.isdigit() and 1 <= int(x) <= len(rel) else "Nummer")
+                e = rel[int(n) - 1]
+                _run_logged(ctx, "freigabe", lambda lg, r, a, rp, u: Releases(rp).revoke_checkmk(
+                    e["edition"], e["version"], comment=note), f"Freigabe von {e['version']} zurueckziehen?")
+            else:
+                p = _choose_profile(Ctx(cfg).tools()[3])
+                if p:
+                    _run_logged(ctx, "freigabe", lambda lg, r, a, rp, u: Releases(rp).revoke_os(p["id"], comment=note),
+                                "Freigabe-Repo auf den vorherigen freigegebenen Stand zuruecksetzen?")
+        elif k == "6":
+            _edit_release_rules(ctx)
+        elif k == "7":
+            _edit_retention(ctx)
+        elif k == "8":
+            _run_logged(ctx, "freigabe", lambda lg, r, a, rp, u: (Releases(rp).migrate() and
+                                                                 (Releases(rp).auto_release() or True)))
+
+
+OPEN_ST = ("neu", "test_ok", "test_fehler", "im_test")
+
+
+def _ask_policy(label, pol, with_lab):
+    from .release import MODES
+    pol["mode"] = ask_choice(f"{label}: Freigabe", [(m, t) for m, t in MODES.items()], pol.get("mode", "manuell"))
+    if pol["mode"] != "manuell":
+        pol["wait_days"] = ask_int("Wartezeit vor der automatischen Freigabe (Tage, 0 = sofort)",
+                                   int(pol.get("wait_days", 0)), 0, 60)
+    if with_lab and pol["mode"] == "nach_test":
+        pol["ohne_labor"] = ask_choice("Wenn es fuer ein Betriebssystem kein Labor-System gibt", [
+            ("manuell", "nur manuell freigeben"), ("ungetestet", "ohne Test freigeben")], pol.get("ohne_labor", "manuell"))
+    return pol
+
+
+def _edit_release_rules(ctx):
+    cfg = ctx.cfg
+    r = cfg["release"]
+    print(dim("  manuell    = nur per Freigabe im Menue / Weboberflaeche / Befehl"))
+    print(dim("  nach_test  = automatisch, sobald der Labortest bestanden ist (plus Wartezeit)"))
+    print(dim("  ungetestet = automatisch ohne Test (plus Wartezeit) – wie bis Version 0.4.6"))
+    _ask_policy("Checkmk", r["checkmk"], False)
+    r["major_manual"] = ask_yes("Neue Checkmk-Major-Versionen immer nur manuell freigeben (empfohlen)?",
+                                r.get("major_manual", True))
+    _ask_policy("Betriebssysteme (Standard)", r["os"], True)
+    profs = list(cfg["os_profiles"])
+    if profs and ask_yes("Fuer einzelne Betriebssysteme abweichende Regeln festlegen?", False):
+        for pid in profs:
+            cur = r.setdefault("os_profile", {}).get(pid)
+            if ask_yes(f"  {pid}: eigene Regel" + (" (bisher: " + cur.get("mode", "") + ")" if cur else "") + "?",
+                       bool(cur)):
+                r["os_profile"][pid] = _ask_policy(pid, dict(cur or r["os"]), True)
+            else:
+                r["os_profile"].pop(pid, None)
+    ctx.save()
+
+
+def _edit_retention(ctx):
+    ret = ctx.cfg["retention"]
+    for kind, label in (("test", "Test-Repo (Repo 1)"), ("freigabe", "Freigabe-Repo (Repo 2)")):
+        r = ret[kind]
+        print(bold(f"  {label}"))
+        r["checkmk_versions"] = ask_int("    Checkmk-Versionen behalten (je Edition)", int(r["checkmk_versions"]), 1, 200)
+        r["os_snapshots"] = ask_int("    OS-Staende behalten (je Betriebssystem)", int(r["os_snapshots"]), 1, 500)
+        r["max_age_days"] = ask_int("    Hoechstalter in Tagen (0 = keins)", int(r.get("max_age_days") or 0), 0, 3650)
+    print(dim("  Was auf einem System installiert ist oder gerade getestet wird, bleibt immer."))
+    ctx.save()
+
+
 def _main_choice(ctx, info, n_open=0):
     return menu("updatemanager-checkmk – Hauptmenue", [
         *([("e", red(f"Einrichtung abschliessen ({n_open} offen)")), (None, None)] if n_open else []),
@@ -1028,7 +1251,8 @@ def _main_choice(ctx, info, n_open=0):
         ("3", "Master bearbeiten"),
         ("4", "Wartungsfenster & Zeitplan"),
         ("5", "SSH & Tunnel"),
-        ("6", "Repository (Ubuntu + Checkmk)"),
+        ("6", "Repository (Spiegel, Checkmk-Pakete, Signaturen)"),
+        ("f", "Freigaben: Test-Repo -> Freigabe-Repo" + _open_hint()),
         ("7", "Updates jetzt ausfuehren"),
         ("8", "Logs ansehen"),
         ("9", "System einrichten / pruefen"),

@@ -1,5 +1,26 @@
 # Änderungen
 
+## 0.4.7
+
+Etappe 2 auf dem Weg zu 0.5.0: **Test-Repo (Repo 1) und Freigabe-Repo (Repo 2)**.
+
+- Der tägliche Sync lädt neue Checkmk-Versionen und OS-Stände ins Test-Repo; zu den Kunden kommt nur, was im
+  Freigabe-Repo liegt. Zwei Schlüssel: Test-Schlüssel (neu, mit Passphrase) und Freigabe-Schlüssel (der bisherige)
+- Freigabe manuell (Menü **f**, `release`, Weboberfläche folgt) oder automatisch: Regeln `manuell`, `nach_test`,
+  `ungetestet` mit einstellbarer Wartezeit, getrennt für Checkmk und je Betriebssystem; Major-Versionen standardmäßig
+  nur manuell
+- Bei der Freigabe: erneute Prüfung der Herstellersignatur und der SHA256 der getesteten Datei, Signatur mit dem
+  Freigabe-Schlüssel, signiertes Freigabe-Protokoll unter `freigaben/`
+- Freigabe zurückziehen (`revoke`), Testergebnis von Hand (`test-result`), Paket selbst getestet direkt ins
+  Freigabe-Repo (`checkmk-import --repo freigabe`)
+- Kanäle je Kunde und für den Master: „Freigegeben“ (Standard) oder „Sofort“ (Test-Repo, ungetestet). Der Tunnel
+  zeigt je Kanal auf das passende Repo; das Vorbereitungs-Skript hinterlegt nur die passenden Schlüssel; die
+  Vorprüfung meldet Abweichungen. Der Master wird nie neuer als die Remote Sites
+- Aufbewahrung je Repo: Anzahl Checkmk-Versionen und OS-Stände sowie Höchstalter (ersetzt `repo.keep_snapshots`)
+- Unveränderte Spiegel erzeugen keinen neuen Stand mehr
+- rpm: Repo-Metadaten der OS-Spiegel werden mit dem Schlüssel des jeweiligen Repos signiert (`repo_gpgcheck=1`)
+- Umstellung beim ersten Lauf automatisch: bisheriger Inhalt gilt als freigegeben, Test-Repo wird angelegt
+
 ## 0.4.6
 
 Etappe 1 auf dem Weg zu 0.5.0 (Test- und Freigabe-Repo): **nur Pakete mit gültiger Herstellersignatur**.

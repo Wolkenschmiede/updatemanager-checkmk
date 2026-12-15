@@ -17,6 +17,7 @@ MASTER_DEFAULT = {
     "api_user": "svc-update",
     "api_secret_file": str(SECRETS_DIR / "cmk-secret"),
     "api_verify_tls": True,
+    "channel": "freigabe",       # freigabe = Repo 2 (nur Freigegebenes), sofort = Repo 1 (ungetestet)
 }
 
 CUSTOMER_DEFAULT = {
@@ -28,6 +29,7 @@ CUSTOMER_DEFAULT = {
     "checkmk_host": "",          # Hostname der VM in Checkmk (fuer Downtime)
     "enabled": True,
     "notes": "",
+    "channel": "freigabe",       # freigabe = Repo 2 (nur Freigegebenes), sofort = Repo 1 (ungetestet)
 }
 
 DEFAULTS = {
@@ -35,11 +37,12 @@ DEFAULTS = {
     "repo": {
         "root": "/srv/repo",
         "filter_mode": "packages",       # apt: packages = nur benoetigte Pakete, full = alles
-        "gpg_key": "",
+        "gpg_key": "",                   # Freigabe-Repo (Repo 2) – dem vertrauen Kunden und Master
+        "test_gpg_key": "",              # Test-Repo (Repo 1) – nur Labor und Kanal "Sofort"
+        "test_listen_port": 8081,        # Test-Repo aus Sicht des Update-Servers (nur lokal, fuer den Tunnel)
         "listen_host": "127.0.0.1",      # Repo aus Sicht des Update-Servers
         "listen_port": 80,
         "tunnel_port": 3142,             # Port auf den Satelliten
-        "keep_snapshots": 8,
         "full_verify_days": 7,           # rpm-Spiegel: alle Pakete spaetestens nach so vielen Tagen erneut pruefen
         "sync_retries": 3,
         "sync_retry_wait_s": 120,
@@ -68,6 +71,20 @@ DEFAULTS = {
         "min_patch": {},                 # optional: {"2.6.0": "2.5.0p20"} Mindest-Patchstand vor Major-Schritt
         "repo_cleanup": True,            # Checkmk-Pakete aus dem Repo loeschen, sobald keine Site sie mehr braucht
         "omd_cleanup": True,             # nach erfolgreichem Update ungenutzte Checkmk-Versionen auf dem System entfernen
+    },
+    "release": {
+        # mode: manuell = nur per Klick/Befehl, nach_test = automatisch nach bestandenem Labortest,
+        #       ungetestet = automatisch ohne Test (wie bis 0.4.6). wait_days: Wartezeit vor der automatischen Freigabe
+        "checkmk": {"mode": "manuell", "wait_days": 0},
+        "os": {"mode": "nach_test", "wait_days": 1, "ohne_labor": "manuell"},
+        "os_profile": {},                # Abweichungen je Betriebssystem, z. B. {"rocky-9": {"mode": "ungetestet"}}
+        "major_manual": True,            # neue Checkmk-Major-Versionen immer nur manuell freigeben
+    },
+    "retention": {
+        # je Repo: so viele Checkmk-Versionen (je Edition) und OS-Staende (je Betriebssystem) behalten;
+        # max_age_days: aeltere Eintraege loeschen (0 = kein Hoechstalter). Was installiert ist, bleibt immer.
+        "test": {"checkmk_versions": 3, "os_snapshots": 10, "max_age_days": 30},
+        "freigabe": {"checkmk_versions": 10, "os_snapshots": 30, "max_age_days": 0},
     },
     "schedule": {
         "weekdays": "Mon",
@@ -135,6 +152,11 @@ def migrate(cfg):
     """Aeltere Konfigurationen (nur Ubuntu, Version 0.1) in OS-Profile umwandeln."""
     cfg["checkmk"].pop("require_hash", None)      # bis 0.4.5: durch die Signaturpruefung ersetzt
     cfg["checkmk"].pop("verify_signature", None)  # ab 0.4.6: Signaturpruefung ist Pflicht
+    keep = cfg["repo"].pop("keep_snapshots", None)  # ab 0.4.7: Aufbewahrung je Repo (retention)
+    if keep and "retention_migrated" not in cfg["repo"]:
+        fr = cfg["retention"]["freigabe"]
+        fr["os_snapshots"] = max(int(fr["os_snapshots"]), int(keep))
+    cfg["repo"]["retention_migrated"] = True
     from .osprofiles import default_gpg_keys
     for p in cfg.get("os_profiles", {}).values():  # ab 0.4.6: Herstellerschluessel fuer rpm-Spiegel
         if p.get("family") in ("dnf", "zypper") and "gpg_keys" not in p:
@@ -172,7 +194,34 @@ def find_customer(cfg, name):
 def master_target(cfg):
     m = dict(cfg["master"])
     m.setdefault("name", "master")
+    m["role"] = "master"
     return m
+
+
+# ---------------------------------------------------------------- Kanaele (Test- und Freigabe-Repo)
+CHANNELS = {"freigabe": "Freigegeben (Repo 2)", "sofort": "Sofort, ungetestet (Repo 1)"}
+
+
+def channel_of(t):
+    """freigabe | sofort | labor"""
+    if t.get("role") == "labor":
+        return "labor"
+    return t.get("channel") if t.get("channel") in CHANNELS else "freigabe"
+
+
+def repo_kind(t):
+    """Aus welchem Repo ein System seine Pakete bekommt: 'freigabe' oder 'test'."""
+    return "test" if channel_of(t) in ("sofort", "labor") else "freigabe"
+
+
+def release_policy(cfg, stream):
+    """Freigabe-Regel fuer 'checkmk' oder ein OS-Profil: {'mode', 'wait_days', 'ohne_labor'}."""
+    r = cfg["release"]
+    if stream == "checkmk":
+        return dict(r["checkmk"])
+    pol = dict(r["os"])
+    pol.update(r.get("os_profile", {}).get(stream, {}))
+    return pol
 
 
 def api_url_default(host, site, https=False):

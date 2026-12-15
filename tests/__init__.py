@@ -21,6 +21,9 @@ _handler = functools.partial(_Quiet, directory=str(DL_DIR))
 _server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _handler)
 threading.Thread(target=_server.serve_forever, daemon=True).start()
 
+GNUPG_DIR = Path(tempfile.mkdtemp(prefix="umc-gnupg-"))
+GNUPG_DIR.chmod(0o700)
+os.environ["GNUPGHOME"] = str(GNUPG_DIR)          # Repo-Schluessel der Tests nie im echten Schluesselbund
 os.environ["UMC_HOME"] = str(HOME_DIR)
 os.environ["UMC_SECRETS"] = str(HOME_DIR / "secrets")
 os.environ["UMC_DL_BASE"] = f"http://127.0.0.1:{_server.server_address[1]}"

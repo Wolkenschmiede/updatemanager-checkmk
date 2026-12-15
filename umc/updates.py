@@ -11,7 +11,8 @@ from . import config
 from .cmkapi import COMMENT
 from .common import (green, load_state, now, red, record, stamp, update_state, vbase,
                      vparse, window_info, yellow)
-from .config import master_target
+from .config import channel_of, master_target, repo_kind
+from .keys import PROD, TEST
 from .osprofiles import (CMK_KEY_RPM, DETECT_CMD, adapter, default_profile, edition_change_allowed,
                          edition_of_site_version, family_of, os_label, parse_os_release, profile_id,
                          repo_probe_path)
@@ -273,6 +274,16 @@ class Updater:
         rc, out = self.remote.out(t, "df -Pm / | awk 'NR==2{print $4}'")
         if rc == 0 and out.isdigit() and int(out) < 2048:
             warns.append(f"Nur {out} MB frei auf /")
+        trust = self._trusted_keys(t, info["family"])
+        if trust is not None:
+            prod_k, test_k = (self.cfg["repo"].get("gpg_key") or "").upper(), \
+                (self.cfg["repo"].get("test_gpg_key") or "").upper()
+            if repo_kind(t) == TEST and test_k and test_k not in trust:
+                errs.append(f"vertraut dem Test-Repo nicht (Kanal {channel_of(t)}) – Vorbereitung erneut ausfuehren")
+            if repo_kind(t) == PROD and test_k and test_k in trust:
+                warns.append("vertraut auch dem Test-Repo, ist aber im Kanal 'Freigabe' – Vorbereitung erneut ausfuehren")
+            if prod_k and prod_k not in trust:
+                warns.append("Schluessel des Freigabe-Repos fehlt auf dem System – Vorbereitung erneut ausfuehren")
         if info["family"] != "apt" and need_site and t.get("site"):
             # ab 0.4.6 prueft das Zielsystem auch die Checkmk-Signatur (Schluessel kommt mit der Vorbereitung)
             rc, _ = self.remote.out(t, f"test -s {CMK_KEY_RPM}")
@@ -280,6 +291,36 @@ class Updater:
                 warns.append("Checkmk-Signaturschluessel fehlt auf dem System – Vorbereitung erneut ausfuehren "
                              "(strengere Signaturpruefung ab 0.4.6)")
         return errs, warns, info, prof
+
+    def _trusted_keys(self, t, family):
+        """Fingerabdruecke der Repo-Schluessel, denen das Zielsystem vertraut (None = nicht ermittelbar)."""
+        if self.dry:
+            return None
+        files = ("/etc/apt/keyrings/updatemanager-repo.gpg /etc/apt/keyrings/updatemanager-repo.asc"
+                 if family == "apt" else
+                 "/etc/pki/rpm-gpg/RPM-GPG-KEY-updatemanager-checkmk /etc/pki/rpm-gpg/RPM-GPG-KEY-updatemanager-checkmk-test")
+        rc, out = self.remote.out(t, f"for f in {files}; do [ -r \"$f\" ] && base64 -w0 \"$f\" && echo; done; true")
+        if rc != 0 or not out.strip():
+            return None
+        import base64 as _b64
+        import subprocess as _sp
+        fprs = set()
+        for line in out.split():
+            try:
+                data = _b64.b64decode(line)
+            except ValueError:
+                continue
+            r = _sp.run(["gpg", "--batch", "--with-colons", "--import-options", "show-only", "--import"],
+                        input=data, capture_output=True, timeout=60)
+            prim = False
+            for ln in r.stdout.decode(errors="replace").splitlines():
+                f = ln.split(":")
+                if f[0] == "pub":
+                    prim = True
+                elif f[0] == "fpr" and prim:
+                    fprs.add(f[9].upper())
+                    prim = False
+        return fprs
 
     def check_all(self, only=None):
         results = {}
@@ -436,9 +477,11 @@ class Updater:
             self.log.info(f"{name}: bereits auf {cur_base}")
             record(name, "checkmk", True, f"aktuell ({cur_base})", version=cur_base)
             return True, f"bereits aktuell ({cur_base})"
-        if not prof or target not in self.repo.repo_versions(prof):
-            return self._fail(name, "checkmk", f"Checkmk {target} fuer {info['label']} nicht im Repo")
-        sig_ok, sig_msg = self.repo.verify_for_rollout(prof, ck["edition"], target)
+        kind = repo_kind(t)
+        if not prof or target not in self.repo.repo_versions(prof, kind):
+            where = "Freigabe-Repo" if kind == PROD else "Test-Repo"
+            return self._fail(name, "checkmk", f"Checkmk {target} fuer {info['label']} nicht im {where}")
+        sig_ok, sig_msg = self.repo.verify_for_rollout(prof, ck["edition"], target, kind)
         if not sig_ok:
             return self._fail(name, "checkmk", sig_msg)
 
@@ -518,11 +561,15 @@ class Updater:
                                      "ver": vbase(info["checkmk"]) if info and info.get("checkmk") else None}
         return states
 
+    def _versions(self, st):
+        """Versionen, die diese Site bekommen kann – aus dem Repo ihres Kanals (Freigabe oder Test)."""
+        return self.repo.repo_versions(st["prof"], repo_kind(st["t"])) if st["prof"] else []
+
     def _best_patch(self, st):
-        """Neuester Patch im Repo fuer den Zweig dieser Site (oder None)."""
+        """Neuester Patch im Repo (des Kanals) fuer den Zweig dieser Site (oder None)."""
         if not st["prof"] or not st["ver"]:
             return None
-        cands = [v for v in self.repo.repo_versions(st["prof"])
+        cands = [v for v in self._versions(st)
                  if branch(v) == branch(st["ver"]) and vparse(v) > vparse(st["ver"])]
         return cands[-1] if cands else None
 
@@ -554,17 +601,21 @@ class Updater:
                 plan["blocked"].append(f"{n}: steht auf {st['ver']}, mehr als ein Major-Schritt hinter dem Master "
                                        f"({mst['ver']}) – bitte manuell schrittweise aktualisieren")
                 continue
-            cands = [v for v in self.repo.repo_versions(st["prof"]) if branch(v) == mb] if st["prof"] else []
+            cands = [v for v in self._versions(st) if branch(v) == mb]
             if cands:
                 plan["catchup"][n] = cands[-1]
             else:
                 label = st["info"]["label"] if st["info"] else n
-                plan["blocked"].append(f"{n}: bleibt auf {st['ver']} – Checkmk {bstr(mb)} nicht verfuegbar fuer "
-                                       f"{label} (OS-Upgrade noetig)")
+                why = ("noch nicht freigegeben" if repo_kind(st["t"]) == PROD and
+                       any(branch(v) == mb for v in self.repo.repo_versions(st["prof"], TEST))
+                       else f"nicht verfuegbar fuer {label} (OS-Upgrade noetig)")
+                plan["blocked"].append(f"{n}: bleibt auf {st['ver']} – Checkmk {bstr(mb)} {why}")
+        self._cap_master(plan, states, m)
         if plan["patches"] or plan["catchup"] or not self.cfg["checkmk"].get("major_auto", True):
             return plan
         # ---------------- Major-Schritt pruefen (immer nur EIN Zweig weiter als der Master)
-        nexts = sorted({branch(v) for v in self.repo.all_versions() if branch(v) > mb})
+        nexts = sorted({branch(v) for v in self.repo.all_versions(PROD) + self.repo.all_versions(TEST)
+                        if branch(v) > mb})
         if not nexts:
             return plan
         nb = nexts[0]
@@ -580,10 +631,14 @@ class Updater:
                 continue
             if b == mb and need and vparse(st["ver"]) < vparse(need):
                 reasons.append(f"{n}: Mindest-Patchstand fuer {bstr(nb)} ist {need} (hat {st['ver']})")
-            cands = [v for v in self.repo.repo_versions(st["prof"]) if branch(v) == nb] if st["prof"] else []
+            cands = [v for v in self._versions(st) if branch(v) == nb]
             if not cands:
                 label = st["info"]["label"] if st["info"] else n
-                reasons.append(f"{n}: Checkmk {bstr(nb)} nicht verfuegbar fuer {label} – OS-Upgrade noetig")
+                if st["prof"] and repo_kind(st["t"]) == PROD and \
+                        any(branch(v) == nb for v in self.repo.repo_versions(st["prof"], TEST)):
+                    reasons.append(f"{n}: Checkmk {bstr(nb)} ist noch nicht freigegeben")
+                else:
+                    reasons.append(f"{n}: Checkmk {bstr(nb)} nicht verfuegbar fuer {label} – OS-Upgrade noetig")
                 continue
             targets[n] = cands[-1]
         if reasons or plan["blocked"]:
@@ -591,6 +646,32 @@ class Updater:
         else:
             plan["major"] = {"branch": bstr(nb), "targets": targets}
         return plan
+
+    def _cap_master(self, plan, states, m):
+        """Der Master bekommt nur eine Version, die alle Remote Sites nach diesem Lauf mindestens haben
+        (wichtig, wenn der Master im Kanal 'Sofort' ist und Remote Sites im Kanal 'Freigegeben')."""
+        mt = plan["patches"].get(m["name"])
+        if not mt:
+            return
+        after = []
+        for n, st in states.items():
+            if n == m["name"] or not st["ver"]:
+                continue
+            v = plan["patches"].get(n) or plan["catchup"].get(n) or st["ver"]
+            if branch(v) == branch(mt):
+                after.append(v)
+        if not after:
+            return
+        low = min(after, key=vparse)
+        if vparse(mt) > vparse(low):
+            mst = states[m["name"]]
+            cands = [v for v in self._versions(mst) if branch(v) == branch(mt) and vparse(mst["ver"]) < vparse(v)
+                     and vparse(v) <= vparse(low)]
+            if cands:
+                plan["patches"][m["name"]] = cands[-1]
+            else:
+                plan["patches"].pop(m["name"], None)
+            plan["blocked"].append(f"{m['name']}: Master hoechstens auf {low} – nicht neuer als die Remote Sites")
 
     def checkmk_update_all(self, only=None, include_master=True):
         m = self.master()
@@ -701,7 +782,7 @@ class Updater:
             return self._fail(name, "checkmk", "Vorpruefung: " + "; ".join(errs))
         cur_full = info["checkmk"]
         ck = self.cfg["checkmk"]
-        sig_ok, sig_msg = self.repo.verify_for_rollout(prof, new, ver)
+        sig_ok, sig_msg = self.repo.verify_for_rollout(prof, new, ver, repo_kind(t))
         if not sig_ok:
             return self._fail(name, "checkmk", sig_msg)
         self.api.set_downtime(host, int(self.cfg["updates"]["downtime_min"]), f"{COMMENT}: Edition -> {new}")
@@ -771,6 +852,11 @@ class Updater:
         if missing:
             self.log.err(f"Checkmk {ver} ({new}) nicht ladbar fuer: {', '.join(missing)} – Zugangsdaten/Lizenz pruefen")
             return False
+        # gleiche Version, andere Edition: bewusste Aktion des Admins -> direkt ins Freigabe-Repo
+        from .release import Releases, who
+        if not Releases(repo_new).release_checkmk(new, ver, by=who(), mode="editionswechsel", allow_untested=True,
+                                                  comment=f"Editionswechsel {old} -> {new}"):
+            return False
         repo_save, self.repo = self.repo, repo_new
         results, all_ok = {}, True
         m = self.master()
@@ -812,13 +898,14 @@ class Updater:
         except (KeyError, TypeError, ValueError):
             age = None
         if age is not None and age < max_age_h:
-            return
+            return False
         self.log.step("Checkmk-Versionen pruefen (letzte Suche " + (f"vor {age:.0f} h" if age is not None else "unbekannt") + ")")
         info = self.detect(self.master()) if self.master().get("host") else None
         try:
             self.repo.check_checkmk(info.get("checkmk") if info else None)
         except Exception as e:     # die Updates selbst sollen trotzdem laufen
             self.log.warn(f"Versionssuche fehlgeschlagen: {e}")
+        return True
 
     def maintenance(self, force=False):
         s = self.cfg["schedule"]
@@ -829,10 +916,16 @@ class Updater:
         self.enforce_window = not force
         self.log.step(f"Wartungslauf {now():%d.%m.%Y %H:%M}")
         ok = True
+        from .release import Releases
+        rel = Releases(self.repo)
+        rel.migrate()
+        self.log.step("Freigaben pruefen (Wartezeiten, automatische Freigabe)")
+        rel.auto_release()
         if s.get("os_update", True):
             ok = self.os_update_all(include_master=s.get("include_master_os", True)) and ok
         if s.get("checkmk_update", True):
-            self._fresh_checkmk_check()
+            if self._fresh_checkmk_check():
+                rel.auto_release()          # neu gefundene Versionen, die ohne Test freigegeben werden duerfen
             ok = self.checkmk_update_all() and ok
         if not self.dry:
             update_state(lambda st: st.update({"last_maintenance": {

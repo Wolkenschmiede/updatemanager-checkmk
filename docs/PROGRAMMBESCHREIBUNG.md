@@ -15,7 +15,7 @@ Die Kunden-Satelliten (Linux-VMs mit Checkmk Remote Site und Agent) und der Chec
 
 - **Alles zentral im NOC:** Repo, Programm, Kundenliste, Logs und Berichte liegen auf einem Update-Server. Auf den Kunden-VMs liegen keine Skripte und keine Zugangsdaten.
 - **Nur SSH zum Kunden:** Der Update-Server baut die Verbindung auf. Pakete laufen durch einen Reverse-Tunnel in dieser SSH-Verbindung.
-- **Automatisch aktuell:** Neue Releases werden automatisch erkannt, ins Repo geladen und im nächsten Wartungsfenster ausgerollt. Es gibt keine manuelle Freigabe. Manuelle Läufe sind jederzeit über Menü oder Weboberfläche möglich.
+- **Erst testen, dann freigeben:** Neue Releases werden automatisch erkannt und ins Test-Repo (Repo 1) geladen. Zu den Kunden kommt nur, was im Freigabe-Repo (Repo 2) liegt – freigegeben manuell oder automatisch nach Regeln (nach bestandenem Labortest oder ungetestet, jeweils mit Wartezeit). Einzelne Kunden können im Kanal „Sofort“ ungetestet aus dem Test-Repo versorgt werden. Manuelle Läufe sind jederzeit über Menü oder Weboberfläche möglich.
 - **Remote Sites vor Master:** Laut Checkmk-Doku werden zuerst alle Remote Sites aktualisiert und zuletzt der Master. Der Master wird nur aktualisiert, wenn alle Remote Sites erfolgreich waren.
 - **Kunden gleichzeitig:** Alle Kunden werden parallel aktualisiert (OS und Checkmk). Die Anzahl gleichzeitiger Kunden ist einstellbar (0 = alle).
 

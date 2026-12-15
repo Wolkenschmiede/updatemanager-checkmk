@@ -35,7 +35,8 @@ Befehle:
   edition-switch EDITION alle Sites auf eine hoehere Edition umstellen (gleiche Version)
   checkmk-check          beim Hersteller nach neuen Checkmk-Versionen suchen und laden
   checkmk-fetch VERSION  bestimmte Checkmk-Version fuer alle Betriebssysteme ins Repo laden
-  checkmk-import DATEI   Checkmk-Paket von Hand aufnehmen (nur mit gueltiger Signatur; --profile ID)
+  checkmk-import DATEI   Checkmk-Paket von Hand aufnehmen (nur mit gueltiger Signatur; --profile ID);
+                         --repo freigabe: selbst getestet -> direkt ins Freigabe-Repo (--kommentar TEXT)
   verify-repo            Herstellersignaturen aller Pakete im Repo pruefen (Checkmk + rpm-Spiegel)
   vendor-keys            Herstellerschluessel der rpm-Spiegel anzeigen; 'vendor-keys import PROFIL QUELLE'
                          (https-Adresse oder Datei), 'vendor-keys reset PROFIL' (beim naechsten Sync neu laden)
@@ -54,6 +55,16 @@ Befehle:
   checklist              Einrichtungs-Checkliste anzeigen (Rueckgabewert 0 = alles erledigt)
   notify-test            Testnachricht an den Teams-Kanal senden
   checkmk-localcheck     Status als Checkmk-Local-Check ausgeben (fuer den Agenten)
+
+Test-Repo (Repo 1) und Freigabe-Repo (Repo 2):
+  releases               Uebersicht: Inhalt beider Repos, Status, Freigabe-Regeln
+  release checkmk VERSION        Checkmk-Version freigeben (--ohne-test, --kommentar TEXT, --edition NAME)
+  release os PROFIL [STAND]      OS-Stand freigeben (Standard: aktueller Stand im Test-Repo)
+  revoke checkmk VERSION         Freigabe zurueckziehen (Version verschwindet aus dem Freigabe-Repo)
+  revoke os PROFIL               Freigabe-Repo auf den vorherigen freigegebenen Stand zuruecksetzen
+  test-result checkmk VERSION ok|fehler      Testergebnis von Hand eintragen (--kommentar TEXT)
+  test-result os PROFIL STAND ok|fehler
+  auto-release           automatische Freigaben jetzt pruefen (laeuft sonst mit Repo-Sync und Wartungslauf)
 
 Optionen:
   --only NAME[,NAME]     nur diese Kunden (bzw. den Master per Namen)
@@ -165,6 +176,91 @@ def interactive_yes(question):
     return ask_yes(question, False)
 
 
+def print_releases(cfg):
+    from .common import Log as _Log
+    from .release import Releases, STATUS, MODES, fmt_snapshot, short_status, summary_text
+    from .repo import Repo
+    rel = Releases(Repo(cfg, _Log(echo=False)))
+    ov = rel.overview()
+    pol = ov["policy"]
+    c = pol["checkmk"]
+    print(f"Checkmk – Freigabe: {MODES.get(c['mode'], c['mode'])}, Wartezeit {c.get('wait_days', 0)} Tag(e)"
+          + ("" if c.get("lab") else " (kein Labor-System mit Site)"))
+    rows = [e for e in ov["checkmk"] if e["status"] != "geloescht"]
+    if not rows:
+        print("  keine Checkmk-Versionen im Repo")
+    for e in rows:
+        where = ("Test+Freigabe" if e["status"] == "freigegeben" and e.get("in_test", True) else
+                 "Freigabe" if e["status"] == "freigegeben" else "Test" if e.get("in_test", True) else "–")
+        print(f"  {e['version']:<12} {e['edition']:<10} {where:<14} {short_status(e)}"
+              + ("  [Major]" if e.get("major") else ""))
+    for pid, lst in ov["os"].items():
+        pp = pol.get(pid, {})
+        cur = ov["current"].get(pid, {})
+        print(f"\n{pid} – Freigabe: {MODES.get(pp.get('mode'), pp.get('mode'))}, Wartezeit {pp.get('wait_days', 0)} "
+              f"Tag(e)" + ("" if pp.get("lab") else f", ohne Labor-System: {pp.get('ohne_labor')}"))
+        print(f"  Test-Repo: {fmt_snapshot(cur.get('test'))}   Freigabe-Repo: {fmt_snapshot(cur.get('freigabe'))}")
+        for e in [e for e in lst if e.get("status") != "geloescht"][:12]:
+            mark = ("*F" if e["snapshot"] == cur.get("freigabe") else "  ") + ("*T" if e["snapshot"] == cur.get("test") else "  ")
+            print(f"  {mark} {e['snapshot']:<34} {short_status(e)}  {summary_text(e)}")
+    print("\n*F = aktuell im Freigabe-Repo, *T = aktuell im Test-Repo")
+    return 0
+
+
+def _release_cmd(cfg, rp, args, flags, comment, ed_opt, revoke=False):
+    from .release import Releases
+    rel = Releases(rp)
+    rel.migrate()
+    if len(args) < 3 and not (len(args) == 2 and args[1] == "os"):
+        print(red("Aufruf: updatemanager-checkmk " + ("revoke" if revoke else "release") + " checkmk VERSION | os PROFIL"
+                  + ("" if revoke else " [STAND]")))
+        return False
+    what = args[1]
+    if what == "checkmk":
+        ed = ed_opt or cfg["checkmk"]["edition"]
+        if revoke:
+            return rel.revoke_checkmk(ed, args[2], comment=comment)
+        return rel.release_checkmk(ed, args[2], comment=comment, allow_untested=flags["--ohne-test"])
+    if what == "os" and len(args) >= 3:
+        if revoke:
+            return rel.revoke_os(args[2], comment=comment)
+        return rel.release_os(args[2], args[3] if len(args) > 3 else None, comment=comment,
+                              allow_untested=flags["--ohne-test"])
+    print(red("Erwartet: checkmk VERSION oder os PROFIL"))
+    return False
+
+
+def _test_result(cfg, rp, args, comment, ed_opt):
+    from .release import Releases, cmk_key
+    rel = Releases(rp)
+    if len(args) >= 4 and args[1] == "checkmk" and args[3] in ("ok", "fehler"):
+        key = cmk_key(ed_opt or cfg["checkmk"]["edition"], args[2])
+        ok = rel.set_test("checkmk", key, args[3] == "ok", comment=comment or "manuell getestet")
+    elif len(args) >= 5 and args[1] == "os" and args[4] in ("ok", "fehler"):
+        ok = rel.set_test(args[2], args[3], args[4] == "ok", comment=comment or "manuell getestet")
+    else:
+        print(red("Aufruf: updatemanager-checkmk test-result checkmk VERSION ok|fehler | os PROFIL STAND ok|fehler"))
+        return False
+    if not ok:
+        print(red("Unbekannte Version bzw. unbekannter Stand"))
+    else:
+        rp.log.ok("Testergebnis eingetragen")
+    return ok
+
+
+def _auto_release(rp):
+    from .release import Releases
+    rel = Releases(rp)
+    rel.migrate()
+    rel.auto_release()
+    return True
+
+
+def _cleanup(rp):
+    from .release import Releases
+    return Releases(rp).cleanup_all() >= 0
+
+
 def _need(args, n, usage):
     if len(args) <= n:
         print(red(f"Aufruf: updatemanager-checkmk {usage}"))
@@ -192,9 +288,15 @@ def _checkmk_delete(cfg, repo, ver, profile=None, edition=None):
 
 
 def _rollback(repo, pid, snap):
+    """Freigabe-Repo auf einen frueher freigegebenen Stand setzen (ungetestete Staende: 'release os')."""
+    from .release import data
     p = repo.profile(pid)
-    if not p or snap not in repo.snapshots(p):
+    if not p or snap not in repo.snapshots(p, "test") + repo.snapshots(p, "freigabe"):
         print(red(f"Unbekanntes Profil oder unbekannter Stand: {pid} {snap}"))
+        return False
+    e = data()["os"].get(pid, {}).get(snap) or {}
+    if not (e.get("release") or e.get("status") in ("freigegeben", "zurueckgezogen", "archiviert")):
+        print(red(f"{snap} war nie freigegeben – dafuer 'updatemanager-checkmk release os {pid} {snap}' verwenden"))
         return False
     return repo.rollback(p, snap)
 
@@ -210,12 +312,14 @@ def main(argv):
     if "--version" in args:
         print(f"updatemanager-checkmk {VERSION}")
         return 0
-    flags = {f: f in args for f in ("--dry-run", "--force", "--no-master", "--os", "--clear-repo")}
+    flags = {f: f in args for f in ("--dry-run", "--force", "--no-master", "--os", "--clear-repo", "--ohne-test")}
     args = [a for a in args if a not in flags]
     only_raw = _opt(args, "--only")
     prof_opt = _opt(args, "--profile")
     ed_opt = _opt(args, "--edition")
     cmk_opt = _opt(args, "--checkmk")
+    comment = _opt(args, "--kommentar") or ""
+    repo_opt = _opt(args, "--repo") or "test"
     only = [x.strip() for x in only_raw.split(",") if x.strip()] if only_raw else None
     cmd = args[0] if args else "menu"
 
@@ -251,6 +355,8 @@ def main(argv):
             return _lab_cli(cfg, args[1:])
         if cmd == "vendor-keys":
             return _vendor_keys(cfg, args[1:])
+        if cmd == "releases":
+            return print_releases(cfg)
         if cmd == "lab-versions":
             from .lab import Lab
             log, remote, api, repo, upd = Ctx(cfg).tools()
@@ -270,9 +376,9 @@ def main(argv):
             if not rows:
                 print("Keine Checkmk-Pakete im Repo.")
             for u in rows:
-                flag = "entbehrlich" if u["removable"] else "behalten"
+                where = "+".join(x for x, y in (("Test", u["in_test"]), ("Freigabe", u["in_freigabe"])) if y) or "–"
                 print(f"{u['profile']:<18} {u['version']:<12} {u['edition']:<10} {u['size'] / 1e6:7.0f} MB  "
-                      f"{flag:<11} {u['reason']}")
+                      f"{where:<14} {u['reason']}")
             return 0
         if cmd == "checkmk-localcheck":
             from .notify import localcheck_lines
@@ -319,14 +425,17 @@ def main(argv):
             "checkmk-fetch": ("checkmk-download", lambda u, r, a, rp, lg: _need(args, 1, "checkmk-fetch VERSION")
                               and "fehler" not in rp.fetch_version(args[1]).values()),
             "checkmk-import": ("checkmk-import", lambda u, r, a, rp, lg: _need(args, 1, "checkmk-import DATEI")
-                               and rp.import_checkmk(args[1], prof_opt)),
+                               and rp.import_checkmk(args[1], prof_opt, "freigabe" if repo_opt == "freigabe"
+                                                     else "test", comment)),
+            "release": ("freigabe", lambda u, r, a, rp, lg: _release_cmd(cfg, rp, args, flags, comment, ed_opt)),
+            "revoke": ("freigabe", lambda u, r, a, rp, lg: _release_cmd(cfg, rp, args, flags, comment, ed_opt, True)),
+            "test-result": ("freigabe", lambda u, r, a, rp, lg: _test_result(cfg, rp, args, comment, ed_opt)),
+            "auto-release": ("freigabe", lambda u, r, a, rp, lg: _auto_release(rp)),
             "verify-repo": ("signaturen", lambda u, r, a, rp, lg: rp.verify_all() == 0),
             "checkmk-delete": ("repo-bereinigen", lambda u, r, a, rp, lg: _need(args, 1, "checkmk-delete VERSION")
                                and _checkmk_delete(cfg, rp, args[1], prof_opt, ed_opt)),
             "checkmk-cleanup": ("repo-bereinigen", lambda u, r, a, rp, lg: rp.cleanup_checkmk() >= 0),
-            "repo-cleanup": ("repo-bereinigen", lambda u, r, a, rp, lg: all([rp.cleanup_snapshots(p) >= 0
-                                                                            for p in rp.profiles()])
-                             and (rp.remember_snapshots() or True)),
+            "repo-cleanup": ("repo-bereinigen", lambda u, r, a, rp, lg: _cleanup(rp)),
             "repo-rollback": ("repo-rollback", lambda u, r, a, rp, lg: _need(args, 2, "repo-rollback ID STAND")
                               and _rollback(rp, args[1], args[2])),
             "lab-rollback": ("labor", lambda u, r, a, rp, lg: _lab_rollback(cfg, u, only, cmk_opt, flags)),
