@@ -5,6 +5,14 @@ Aufbau unter <root>/aptly/public (per nginx ausgeliefert):
   /checkmk/dists/<codename>/...           Checkmk-Pakete fuer apt-Systeme – aptly
   /rpm/<profil>/current/<repo>/           rpm-Spiegel (EL, SUSE) – Hardlink-Snapshots, 'current' = Symlink
   /rpm/<profil>/checkmk/                  Checkmk-Pakete fuer rpm-Systeme – createrepo_c, signiert
+
+Herstellersignatur (Pflicht, nicht abschaltbar):
+  - Checkmk-Pakete werden in <root>/quarantaene geladen und erst nach gueltiger Signatur
+    in die Ablage <root>/checkmk/<profil>/ uebernommen. Der Bestand und die veroeffentlichten
+    Kopien werden bei jedem Repo-Sync und vor jedem Rollout erneut geprueft.
+  - rpm-Spiegel: jedes Paket wird gegen die Schluessel des Herstellers geprueft (rpmkeys).
+  - apt-Spiegel: aptly prueft die signierte Release-Datei der Distribution und die Pruefsummen.
+  Abgelehnte Dateien landen in <root>/quarantaene/abgelehnt/ und werden gemeldet.
 """
 import base64
 import hashlib
@@ -12,6 +20,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -24,6 +33,7 @@ from .osprofiles import checkmk_file_fallback, checkmk_file_regex
 PKG_DIR = STATE_DIR / "pakete"
 DL_BASE = os.environ.get("UMC_DL_BASE", "https://download.checkmk.com/checkmk")
 STAMP_RE = r"(\d{8}-\d{4,6})"
+KEEP_REJECTED = 5                   # so viele abgelehnte Dateien bleiben zur Untersuchung liegen
 DEB_RE = re.compile(r"^check-mk-([a-z]+)-(\d+\.\d+\.\d+(?:p\d+)?)_0\.([a-z0-9]+)_amd64\.deb$")
 RPM_RE = re.compile(r"^check-mk-([a-z]+)-(\d+\.\d+\.\d+(?:p\d+)?)-([a-z0-9]+)-\d+\.x86_64\.rpm$")
 
@@ -38,6 +48,11 @@ class Repo:
         self.r = cfg["repo"]
         self._index_cache = {}
         self.read_timeout = None        # Weboberflaeche: lesende aptly-Aufrufe begrenzen
+        self.sig_failures = []          # abgelehnte Pakete dieses Laufs (fuer die Meldung)
+        self._sig_memo = {}             # (pfad, groesse, mtime) -> (ok, info), nur innerhalb eines Laufs
+        self._sig_lock = threading.Lock()
+        self._pub_lock = threading.Lock()
+        self._cmk_verifier = None
 
     # ============================================================ Pfade / Werkzeuge
     @property
@@ -51,6 +66,14 @@ class Repo:
     @property
     def public_dir(self):
         return self.root / "aptly" / "public"
+
+    @property
+    def quarantine_dir(self):
+        return self.root / "quarantaene"
+
+    @property
+    def rejected_dir(self):
+        return self.quarantine_dir / "abgelehnt"
 
     @property
     def aptly_conf(self):
@@ -373,6 +396,10 @@ class Repo:
             else:
                 self.log.err(f"{p['id']}/{r['name']}: Spiegeln fehlgeschlagen")
                 return False
+        ok, _ = self.verify_rpm_mirror(p, [base / r["name"] for r in repos])
+        if not ok:
+            self.log.err(f"{p['id']}: neuer Stand wird NICHT veroeffentlicht – der bisherige bleibt aktiv")
+            return False
         ts = stamp()
         if not self.dry:
             dest = pub / "snapshots" / ts
@@ -386,6 +413,89 @@ class Repo:
         self.cleanup_snapshots(p)
         self.log.ok(f"{p['id']}: veroeffentlicht ({ts})")
         return True
+
+    def verify_rpm_mirror(self, p, dirs, full=False, cache_name=None):
+        """Jedes rpm-Paket gegen die Schluessel des Herstellers pruefen. Liefert (ok, anzahl_abgelehnt).
+
+        Bereits gepruefte, unveraenderte Dateien (Name, Groesse, Zeit) werden uebersprungen; spaetestens nach
+        'repo.full_verify_days' Tagen und mit full=True wird alles erneut geprueft. Ungueltige Pakete werden
+        aussortiert; der Spiegel gilt dann als fehlgeschlagen (fail closed).
+        """
+        from . import rpmsig
+        if self.dry:
+            self.log.info(dim(f"[DRY-RUN] {p['id']}: Herstellersignaturen pruefen"))
+            return True, 0
+        try:
+            keys = rpmsig.ensure_keys(p, self.log)
+            verifier = rpmsig.RpmVerifier(keys)
+        except rpmsig.VendorKeyError as e:
+            self.log.err(f"{p['id']}: Signaturpruefung nicht moeglich – {e}")
+            if "unbekannter Fingerabdruck" in str(e):     # Schluessel einer bekannten Quelle hat sich geaendert
+                self.sig_failures.append({"time": now().isoformat(timespec="seconds"),
+                                          "what": f"Herstellerschluessel {p['id']}", "file": "-", "reason": str(e)})
+            return False, 0
+        cache_file = STATE_DIR / "sigcache" / f"{cache_name or p['id']}.json"
+        try:
+            cache = json.loads(cache_file.read_text())
+        except (OSError, ValueError):
+            cache = {}
+        last_full = cache.get("full")
+        max_age = int(self.r.get("full_verify_days", 7)) * 86400
+        if not full and last_full:
+            try:
+                import datetime as _dt
+                full = (now() - _dt.datetime.fromisoformat(last_full)).total_seconds() > max_age
+            except ValueError:
+                full = True
+        elif not last_full:
+            full = True
+        known = {} if full else cache.get("ok", {})
+        files, todo = {}, []
+        for d in dirs:
+            for f in Path(d).rglob("*.rpm"):
+                st = f.stat()
+                files[str(f)] = [st.st_size, st.st_mtime_ns]
+                if known.get(str(f)) != files[str(f)]:
+                    todo.append(f)
+        self.log.info(f"  {p['id']}: pruefe {len(todo)} von {len(files)} Paketen gegen die Herstellersignatur"
+                      + (" (vollstaendig)" if full else ""))
+        with verifier:
+            res = verifier.check(todo) if todo else {}
+        bad = [(f, txt) for f, (good, txt) in res.items() if not good]
+        for f, txt in bad:
+            self.reject(f, txt, f"rpm-Spiegel {p['id']}")
+            files.pop(f, None)
+        okmap = {f: v for f, v in files.items() if f not in res or res[f][0]}
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps({"full": now().isoformat(timespec="seconds") if full else last_full,
+                                          "ok": okmap}))
+        if bad:
+            self.log.err(f"{p['id']}: {len(bad)} Paket(e) ohne gueltige Herstellersignatur aussortiert")
+            return False, len(bad)
+        self.log.ok(f"  {p['id']}: alle Pakete mit gueltiger Herstellersignatur")
+        return True, 0
+
+    def verify_all(self):
+        """Alles pruefen (Befehl verify-repo): Checkmk-Pakete und die veroeffentlichten rpm-Staende.
+        Liefert die Anzahl der Probleme."""
+        n = self.verify_store()
+        bad = 1 if n < 0 else n
+        for p in self.profiles(only_used=False):
+            if p["family"] == "apt":
+                continue
+            cur = self.public_dir / "rpm" / p["id"] / "current"
+            if not cur.exists():
+                continue
+            self.log.step(f"rpm-Stand {p['id']} ({self.current_snapshot(p)})")
+            ok, n = self.verify_rpm_mirror(p, [cur.resolve()], full=True, cache_name=f"{p['id']}-veroeffentlicht")
+            bad += n if n else (0 if ok else 1)
+            if n:   # Spiegel-Dateien teilen sich die Daten mit dem Stand: beim naechsten Sync alles neu pruefen
+                (STATE_DIR / "sigcache" / f"{p['id']}.json").unlink(missing_ok=True)
+        if bad:
+            self.log.err(f"{bad} Problem(e) bei der Signaturpruefung")
+        else:
+            self.log.ok("Alle geprueften Pakete haben eine gueltige Herstellersignatur")
+        return bad
 
     def _rpm_switch(self, p, ts):
         _, pub = self._rpm_paths(p)
@@ -413,6 +523,255 @@ class Repo:
         self.public_dir.mkdir(parents=True, exist_ok=True)
         (self.public_dir / "repo-key.asc").write_text(out)
         return out
+
+    # ============================================================ Herstellersignatur (Checkmk)
+    def _verifier(self):
+        if self._cmk_verifier is None:
+            from .cmksig import Verifier
+
+            def fetch(u):
+                with self._open(u, timeout=30) as r:
+                    return r.read()
+            self._cmk_verifier = Verifier(self.cfg, fetch, self.log)
+        return self._cmk_verifier
+
+    @staticmethod
+    def _memo_key(path):
+        st = Path(path).stat()
+        return (str(Path(path).resolve()), st.st_size, st.st_mtime_ns)
+
+    def _remember(self, path, res):
+        try:
+            key = self._memo_key(path)
+        except OSError:
+            return
+        with self._sig_lock:
+            self._sig_memo[key] = res
+
+    def verify_checkmk_file(self, path):
+        """Signatur eines Checkmk-Pakets pruefen. Liefert (ok, Fingerabdruck | Fehlertext).
+
+        Pflicht und nicht abschaltbar. Ist die Pruefung gerade nicht moeglich (gpg/rpmkeys fehlt, Schluessel
+        nicht ladbar), wird SigUnavailable ausgeloest: Dann wird nichts uebernommen oder ausgerollt, aber auch
+        nichts aussortiert. Das Ergebnis wird nur innerhalb eines Laufs gemerkt (gleiche Datei, Groesse und
+        Aenderungszeit); jeder neue Lauf prueft wieder.
+        """
+        from .cmksig import KeyMismatch, SigError, SigUnavailable
+        try:
+            key = self._memo_key(path)
+        except OSError as e:
+            return False, f"Datei nicht lesbar: {e}"
+        with self._sig_lock:
+            if key in self._sig_memo:
+                return self._sig_memo[key]
+        try:
+            res = (True, self._verifier().verify(path, DL_BASE))
+        except KeyMismatch as e:
+            with self._sig_lock:
+                if not any(f.get("what") == "Checkmk-Schluessel" for f in self.sig_failures):
+                    self.sig_failures.append({"time": now().isoformat(timespec="seconds"), "what": "Checkmk-Schluessel",
+                                              "file": "Check_MK-pubkey.gpg", "reason": str(e)})
+            raise
+        except SigUnavailable:
+            raise
+        except SigError as e:
+            res = (False, str(e))
+        except Exception as e:          # beschaedigtes Archiv o. ae. – im Zweifel ungueltig
+            res = (False, f"Paket nicht pruefbar ({e})")
+        with self._sig_lock:
+            self._sig_memo[key] = res
+        return res
+
+    def _verify_or_none(self, path, ctx):
+        """Wie verify_checkmk_file, aber 'Pruefung nicht moeglich' -> None (mit Fehlermeldung)."""
+        from .cmksig import SigUnavailable
+        try:
+            return self.verify_checkmk_file(path)
+        except SigUnavailable as e:
+            self.log.err(f"  Signaturpruefung nicht moeglich ({ctx}): {e} – nichts uebernommen/ausgerollt")
+            return None
+
+    def reject(self, path, reason, what):
+        """Datei ohne gueltige Signatur aussortieren (nach quarantaene/abgelehnt) und fuer die Meldung merken."""
+        path = Path(path)
+        self.log.err(f"  SIGNATUR UNGUELTIG – {what}: {reason}")
+        self.sig_failures.append({"time": now().isoformat(timespec="seconds"), "what": what,
+                                  "file": path.name.removesuffix(".part"), "reason": reason})
+        if self.dry:
+            self.log.info(dim(f"[DRY-RUN] {path} nach {self.rejected_dir} verschieben"))
+            return
+        try:
+            self.rejected_dir.mkdir(parents=True, exist_ok=True)
+            target = self.rejected_dir / f"{stamp()}-{path.name.removesuffix('.part')}"
+            shutil.move(str(path), str(target))
+            self.log.info(f"  aussortiert: {target}")
+            old = sorted(self.rejected_dir.iterdir(), key=lambda f: f.stat().st_mtime)
+            for f in old[:-KEEP_REJECTED]:
+                f.unlink(missing_ok=True)
+        except OSError as e:
+            path.unlink(missing_ok=True)
+            self.log.warn(f"  konnte nicht aufbewahrt werden ({e}) – geloescht")
+
+    def published_checkmk_files(self, p):
+        """Veroeffentlichte Checkmk-Pakete eines Profils – genau die Dateien, die die Systeme laden."""
+        if p["family"] == "apt":
+            pool = self.public_dir / "checkmk" / "pool"
+            return sorted(pool.rglob(f"check-mk-*_0.{p['cmk_tag']}_amd64.deb")) if pool.exists() else []
+        d = self.public_dir / "rpm" / p["id"] / "checkmk"
+        return sorted(f for f in d.glob("check-mk-*.rpm") if RPM_RE.match(f.name)) if d.exists() else []
+
+    def withdraw_checkmk(self, p, name):
+        """Paket aus dem veroeffentlichten Repo eines Profils nehmen (die Ablage bleibt unberuehrt)."""
+        m = (DEB_RE if p["family"] == "apt" else RPM_RE).match(name.removesuffix(".part"))
+        if not m:
+            return False
+        self.log.warn(f"  {p['id']}: {name} wird aus dem Repo genommen")
+        if self.dry:
+            return True
+        with self._pub_lock:
+            if p["family"] == "apt":
+                repo = self._apt_cmk_repo(p)
+                if self.aptly("repo", "show", repo, mutating=False, quiet=True)[0] == 0:
+                    self.aptly("repo", "remove", repo, f"check-mk-{m[1]}-{m[2]}", quiet=True)
+                ok = self.ensure_checkmk_repo(p)
+                self.aptly("db", "cleanup", quiet=True)
+                return ok
+            (self.public_dir / "rpm" / p["id"] / "checkmk" / name).unlink(missing_ok=True)
+            return self.ensure_checkmk_repo(p)
+
+    def verify_store(self):
+        """Bestand pruefen: Ablage und veroeffentlichte Kopien aller Checkmk-Pakete.
+        Ungueltige Dateien werden aussortiert und aus dem Repo genommen.
+        Liefert die Anzahl aussortierter Dateien, -1 wenn die Pruefung nicht moeglich war."""
+        from .cmksig import SigUnavailable
+        bad = 0
+        if not any(self.checkmk_files(p) or self.published_checkmk_files(p) for p in self.cfg["os_profiles"].values()):
+            self.log.info("Checkmk-Pakete: keine im Repo")
+            return 0
+        try:
+            self._verifier().ensure_key(DL_BASE)
+        except SigUnavailable as e:
+            self.log.err(f"Signaturpruefung der Checkmk-Pakete nicht moeglich: {e}")
+            return -1
+        for p in self.cfg["os_profiles"].values():
+            for d in self.checkmk_files(p):
+                res = self._verify_or_none(d["file"], d["file"].name)
+                if res is None:
+                    return -1
+                if not res[0]:
+                    bad += 1
+                    self.reject(d["file"], res[1], f"Checkmk {d['version']} ({p['id']}) in der Ablage")
+                    self.withdraw_checkmk(p, d["file"].name)
+            for f in self.published_checkmk_files(p):
+                res = self._verify_or_none(f, f.name)
+                if res is None:
+                    return -1
+                ok, info = res
+                if not ok:
+                    bad += 1
+                    self.log.err(f"  SIGNATUR UNGUELTIG – veroeffentlichte Kopie {f.name} ({p['id']}): {info}")
+                    self.sig_failures.append({"time": now().isoformat(timespec="seconds"),
+                                              "what": f"veroeffentlichte Kopie ({p['id']})", "file": f.name,
+                                              "reason": info})
+                    self.withdraw_checkmk(p, f.name)
+        n = sum(len(self.checkmk_files(p)) for p in self.cfg["os_profiles"].values())
+        if bad:
+            self.log.err(f"Checkmk-Pakete: {bad} ohne gueltige Signatur – aussortiert und aus dem Repo genommen")
+        else:
+            self.log.ok(f"Checkmk-Pakete: alle {n} mit gueltiger Signatur von Checkmk")
+        return bad
+
+    def verify_for_rollout(self, p, edition, ver):
+        """Unmittelbar vor dem Ausrollen: die veroeffentlichte Datei erneut gegen die Signatur pruefen."""
+        files = [f for f in self.published_checkmk_files(p)
+                 if (m := (DEB_RE if p["family"] == "apt" else RPM_RE).match(f.name)) and m[1] == edition and m[2] == ver]
+        if not files and p["family"] == "apt":
+            # apt: Liegt die veroeffentlichte Datei woanders als erwartet, die Ablage pruefen. Die Systeme pruefen
+            # ohnehin die Pruefsumme aus der signierten Release-Datei, die beim Aufnehmen der Datei entstand.
+            files = [d["file"] for d in self.checkmk_files(p) if d["edition"] == edition and d["version"] == ver]
+            if files:
+                self.log.warn(f"  {p['id']}: veroeffentlichte Datei von {ver} nicht gefunden – pruefe die Ablage")
+        if not files:
+            if self.dry:
+                return True, ""
+            return False, f"check-mk-{edition}-{ver} ist fuer {p['id']} nicht veroeffentlicht"
+        for f in files:
+            res = self._verify_or_none(f, f.name)
+            if res is None:
+                return False, f"Signaturpruefung von {f.name} nicht moeglich – nicht ausgerollt"
+            ok, info = res
+            if not ok:
+                self.log.err(f"  SIGNATUR UNGUELTIG – {f.name} vor dem Ausrollen: {info}")
+                self.sig_failures.append({"time": now().isoformat(timespec="seconds"),
+                                          "what": f"vor dem Ausrollen ({p['id']})", "file": f.name, "reason": info})
+                self.withdraw_checkmk(p, f.name)
+                return False, f"Signaturpruefung von {f.name} fehlgeschlagen ({info}) – nicht ausgerollt"
+        return True, ""
+
+    def import_checkmk(self, path, profile_id=None):
+        """Ein Checkmk-Paket von Hand aufnehmen (z. B. vom Kundenportal geladen) – nur mit gueltiger Signatur."""
+        src = Path(path)
+        if not src.is_file():
+            self.log.err(f"Datei nicht gefunden: {src}")
+            return False
+        name = src.name
+        md, mr = DEB_RE.match(name), RPM_RE.match(name)
+        if not (md or mr):
+            self.log.err("Dateiname passt nicht zu einem Checkmk-Paket "
+                         "(check-mk-<edition>-<version>_0.<os>_amd64.deb bzw. ...-<os>-<n>.x86_64.rpm)")
+            return False
+        tag = (md or mr)[3]
+        profs = [p for p in self.cfg["os_profiles"].values()
+                 if (p["family"] == "apt") == bool(md) and p["cmk_tag"] == tag
+                 and (not profile_id or p["id"] == profile_id)]
+        if not profs:
+            self.log.err(f"Kein Betriebssystem-Profil passt zu '{tag}'" + (f" ({profile_id})" if profile_id else ""))
+            return False
+        qdir = self.quarantine_dir / "import"
+        part = qdir / (name + ".part")
+        if not self.dry:
+            qdir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, part)
+        res = self._verify_or_none(part if not self.dry else src, name)
+        if res is None:
+            part.unlink(missing_ok=True)
+            return False
+        ok, info = res
+        if not ok:
+            if not self.dry:
+                self.reject(part, info, f"Import {name}")
+            else:
+                self.log.err(f"  Signatur ungueltig: {info}")
+            return False
+        self.log.ok(f"  Signatur von Checkmk geprueft (Schluessel {info[-16:]})")
+        if self.dry:
+            self.log.info(dim(f"[DRY-RUN] {name} fuer {', '.join(p['id'] for p in profs)} aufnehmen"))
+            return True
+        good = True
+        for p in profs:
+            dest = self.cmk_dir / p["id"] / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(part, dest)
+            if self.add_package(p, dest):
+                self.log.ok(f"  {name} fuer {p['id']} im Repo veroeffentlicht")
+            else:
+                good = False
+        part.unlink(missing_ok=True)
+        return good
+
+    def checkmk_public_key(self):
+        """Oeffentlicher Signaturschluessel von Checkmk (armored) – fuer die Vorbereitung der rpm-Systeme."""
+        v = self._verifier()
+        v.ensure_key(DL_BASE)
+        return v.export_armored()
+
+    def flush_sig_alerts(self):
+        """Abgelehnte Pakete dieses Laufs im Zustand festhalten und per Teams melden (einmal je Lauf)."""
+        if not self.sig_failures:
+            return
+        fails, self.sig_failures = self.sig_failures, []
+        from .notify import signature_alarm
+        signature_alarm(self.cfg, self.log, fails, self.dry)
 
     # ============================================================ Checkmk-Pakete
     def migrate_checkmk_layout(self):
@@ -453,6 +812,12 @@ class Repo:
         d.mkdir(parents=True, exist_ok=True)
         for f in (self.cmk_dir / p["id"]).glob("*.rpm"):
             if not (d / f.name).exists():
+                res = self._verify_or_none(f, f.name)
+                if res is None:         # nie ungeprueft veroeffentlichen
+                    continue
+                if not res[0]:
+                    self.reject(f, res[1], f"Checkmk-Paket {f.name} ({p['id']})")
+                    continue
                 os.link(f, d / f.name)
         if run(["createrepo_c", "-q", "--update", str(d)], self.log)[0]:
             return False
@@ -670,15 +1035,25 @@ class Repo:
         return res
 
     def download(self, ver, name, p):
+        """Paket in die Quarantaene laden, Signatur pruefen, erst dann in die Ablage uebernehmen."""
         dest = self.cmk_dir / p["id"] / name
         if dest.exists():
-            return dest
+            res = self._verify_or_none(dest, name)
+            if res is None:
+                return None
+            if res[0]:
+                return dest
+            # Datei in der Ablage ist nicht (mehr) gueltig: aussortieren und frisch beim Hersteller laden
+            self.reject(dest, res[1], f"Checkmk {ver} ({p['id']}) in der Ablage")
+            self.withdraw_checkmk(p, name)
         url = f"{DL_BASE}/{ver}/{name}"
         if self.dry:
             self.log.info(dim(f"[DRY-RUN] Download {url}"))
             return None
         dest.parent.mkdir(parents=True, exist_ok=True)
-        part = dest.with_name(name + ".part")
+        qdir = self.quarantine_dir / p["id"]
+        qdir.mkdir(parents=True, exist_ok=True)
+        part = qdir / (name + ".part")
         self.log.info(f"Lade {url}")
         try:
             with self._open(url, timeout=60) as r, open(part, "wb") as f:
@@ -694,30 +1069,26 @@ class Repo:
             part.unlink(missing_ok=True)
             self.log.err(f"Download fehlgeschlagen: {e}")
             return None
-        if self.cfg["checkmk"].get("verify_signature", True):
-            from .cmksig import SigError, Verifier
-
-            def fetch(u):
-                with self._open(u, timeout=30) as r:
-                    return r.read()
-            try:
-                key = Verifier(self.cfg, fetch, self.log).verify(part, DL_BASE)
-            except SigError as e:
-                part.unlink(missing_ok=True)
-                self.log.err(f"  Signaturpruefung fehlgeschlagen – Paket verworfen: {e}")
-                return None
-            except Exception as e:      # z. B. gpg fehlt / kaputtes Archiv
-                part.unlink(missing_ok=True)
-                self.log.err(f"  Signaturpruefung nicht moeglich – Paket verworfen: {e}")
-                return None
-            part.rename(dest)
-            self.log.ok(f"  fertig, Signatur von Checkmk geprueft (Schluessel {key[-16:]})")
-        else:
-            part.rename(dest)
-            self.log.warn("  fertig – OHNE Signaturpruefung (abgeschaltet)")
+        res = self._verify_or_none(part, name)
+        if res is None:
+            part.unlink(missing_ok=True)
+            return None
+        ok, info = res
+        if not ok:
+            self.reject(part, info, f"Download Checkmk {ver} ({p['id']})")
+            return None
+        shutil.move(str(part), str(dest))
+        self._remember(dest, (True, info))
+        self.log.ok(f"  fertig, Signatur von Checkmk geprueft (Schluessel {info[-16:]})")
         return dest
 
     def add_package(self, p, path):
+        res = self._verify_or_none(path, Path(path).name)
+        if res is None:
+            return False
+        if not res[0]:
+            self.reject(path, res[1], f"Checkmk-Paket {Path(path).name} ({p['id']})")
+            return False
         self.ensure_checkmk_repo(p)
         if p["family"] == "apt":
             if self.aptly("repo", "add", self._apt_cmk_repo(p), str(path), quiet=True)[0]:

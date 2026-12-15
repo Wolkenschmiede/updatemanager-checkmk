@@ -52,12 +52,12 @@ apt)
 dnf)
   rm -f /etc/yum.repos.d/updatemanager-checkmk.repo
   [ -d "$BK" ] && for f in "$BK"/*.repo; do [ -e "$f" ] && mv "$f" /etc/yum.repos.d/ && echo "    zurück: $(basename "$f")"; done
-  rm -f /etc/pki/rpm-gpg/RPM-GPG-KEY-updatemanager-checkmk
+  rm -f /etc/pki/rpm-gpg/RPM-GPG-KEY-updatemanager-checkmk /etc/pki/rpm-gpg/RPM-GPG-KEY-checkmk
   ;;
 zypper)
   rm -f /etc/zypp/repos.d/updatemanager-*.repo
   [ -d "$BK" ] && for f in "$BK"/*.repo; do [ -e "$f" ] && mv "$f" /etc/zypp/repos.d/ && echo "    zurück: $(basename "$f")"; done
-  rm -f /etc/pki/rpm-gpg/RPM-GPG-KEY-updatemanager-checkmk
+  rm -f /etc/pki/rpm-gpg/RPM-GPG-KEY-updatemanager-checkmk /etc/pki/rpm-gpg/RPM-GPG-KEY-checkmk
   ;;
 esac
 [ -d "$BK" ] && rmdir "$BK" 2>/dev/null

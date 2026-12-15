@@ -40,6 +40,7 @@ DEFAULTS = {
         "listen_port": 80,
         "tunnel_port": 3142,             # Port auf den Satelliten
         "keep_snapshots": 8,
+        "full_verify_days": 7,           # rpm-Spiegel: alle Pakete spaetestens nach so vielen Tagen erneut pruefen
         "sync_retries": 3,
         "sync_retry_wait_s": 120,
         "sync_timeout_min": 240,         # max. Dauer je Spiegel-Abgleich, danach Abbruch
@@ -57,8 +58,8 @@ DEFAULTS = {
         "edition": "community",
         "auto_patch": True,
         "credentials_file": str(SECRETS_DIR / "checkmk-download"),
-        "verify_signature": True,        # Checkmk-Pakete nur mit gueltiger Checkmk-Signatur (GnuPG)
-        "signing_fprs": [],              # erlaubte Schluessel; leer = offizieller Checkmk-Schluessel
+        "signing_fprs": [],              # erlaubte Checkmk-Schluessel; leer = offizieller Checkmk-Schluessel
+                                         # (Signaturpruefung ist Pflicht und nicht abschaltbar)
         "backup": "no-past",             # full | no-past | none
         "keep_backups": 3,
         "auto_rollback": True,
@@ -133,6 +134,11 @@ def load():
 def migrate(cfg):
     """Aeltere Konfigurationen (nur Ubuntu, Version 0.1) in OS-Profile umwandeln."""
     cfg["checkmk"].pop("require_hash", None)      # bis 0.4.5: durch die Signaturpruefung ersetzt
+    cfg["checkmk"].pop("verify_signature", None)  # ab 0.4.6: Signaturpruefung ist Pflicht
+    from .osprofiles import default_gpg_keys
+    for p in cfg.get("os_profiles", {}).values():  # ab 0.4.6: Herstellerschluessel fuer rpm-Spiegel
+        if p.get("family") in ("dnf", "zypper") and "gpg_keys" not in p:
+            p["gpg_keys"] = default_gpg_keys(p)
     r = cfg["repo"]
     legacy = {k: r.pop(k) for k in ("ubuntu_mirror", "dists", "components", "codename") if k in r}
     if legacy.get("codename") and not cfg["os_profiles"]:

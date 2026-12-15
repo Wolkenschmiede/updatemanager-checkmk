@@ -114,6 +114,36 @@ class Notifier:
             update_state(lambda s: s.update({"notified_majors": sorted(known | set(fresh))}))
 
 
+def signature_alarm(cfg, log, failures, dry_run=False):
+    """Pakete ohne gueltige Herstellersignatur: im Zustand festhalten und sofort melden.
+
+    Gilt immer – unabhaengig von 'nur bei Problemen' und auch fuer manuell gestartete Laeufe.
+    """
+    if not failures:
+        return
+    if not dry_run:
+        def _save(s):
+            lst = s.setdefault("signature_failures", [])
+            lst.extend(failures)
+            del lst[:-50]
+        update_state(_save)
+    nt = Notifier(cfg, log, dry_run)
+    if not nt.enabled:
+        return
+    lines = [f"❌ **{f['file']}** – {f['what']}: {f['reason']}" for f in failures[:20]]
+    if len(failures) > 20:
+        lines.append(f"… und {len(failures) - 20} weitere (siehe Log)")
+    lines.append("Die Dateien wurden **nicht** ins Repo übernommen bzw. aus dem Repo genommen und liegen zur "
+                 "Untersuchung unter quarantaene/abgelehnt. Ursache prüfen: beschädigter Download, "
+                 "geänderter Herstellerschlüssel oder Manipulation.")
+    if log.path:
+        lines.append(f"Log: {log.path}")
+    sent, err = nt.send("Signaturprüfung fehlgeschlagen – Paket verworfen", "error", lines,
+                        [("Betroffen", f"{len(failures)} Datei(en)")])
+    if not sent:
+        log.warn(f"Teams-Benachrichtigung fehlgeschlagen: {err}")
+
+
 # ================================================================ Checkmk Local Check
 def _age_h(iso):
     try:
@@ -176,6 +206,15 @@ def localcheck_lines(cfg):
         majors = chk.get("majors") or []
         txt = "Keine Blockaden" + (f", neue Major-Version im Repo: {', '.join(majors)}" if majors else "")
         out.append(_svc(0, "Updatemanager Checkmk-Versionen", txt))
+    # --- Herstellersignaturen (CRIT, solange eine Ablehnung juenger als 7 Tage ist)
+    recent = [f for f in st.get("signature_failures", []) if (_age_h(f.get("time")) or 1e9) < 7 * 24]
+    if recent:
+        last = recent[-1]
+        out.append(_svc(2, "Updatemanager Signaturen",
+                        f"{len(recent)} Datei(en) ohne gueltige Herstellersignatur abgelehnt (7 Tage), zuletzt "
+                        f"{last.get('file')}: {last.get('reason')}", f"rejected={len(recent)}"))
+    else:
+        out.append(_svc(0, "Updatemanager Signaturen", "Keine Ablehnungen in den letzten 7 Tagen", "rejected=0"))
     # --- Wartungsfenster (Info)
     try:
         inside, _ = window_info(cfg["schedule"])

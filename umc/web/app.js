@@ -1152,7 +1152,6 @@ function setCheckmk(st) {
       { k: "auto_rollback", l: "Bei Fehler automatisch auf das Backup zurückrollen", t: "bool" },
       { k: "repo_cleanup", l: "Checkmk-Pakete automatisch aus dem Repo löschen, sobald keine Site sie mehr braucht", t: "bool" },
       { k: "omd_cleanup", l: "Nach erfolgreichem Update alte Checkmk-Versionen auf den Systemen entfernen", t: "bool", hint: "omd cleanup – entfernt nur Versionen, die keine Site nutzt" },
-      { k: "verify_signature", l: "Nur Pakete mit gültiger Checkmk-Signatur annehmen (empfohlen)", t: "bool" },
     ], c),
     secretLine("Download-Zugang für kommerzielle Editionen", st.secrets.download, "download", "Zugang zum Checkmk-Downloadportal im Format user:passwort.", "user:passwort"));
 }
@@ -1179,6 +1178,7 @@ function setRepo(st) {
       { k: "keep_snapshots", l: "Repo-Stände je Betriebssystem behalten", t: "int", min: 1, max: 60 },
       { k: "sync_retries", l: "Wiederholungen bei Download-Fehlern", t: "int", min: 0, max: 10 },
       { k: "sync_retry_wait_s", l: "Wartezeit zwischen Wiederholungen (Sekunden)", t: "int", min: 0, max: 3600 },
+      { k: "full_verify_days", l: "rpm-Spiegel: alle Pakete spätestens nach so vielen Tagen erneut gegen die Herstellersignatur prüfen", t: "int", min: 1, max: 90 },
     ], st.repo),
     h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "Zeitserver für die Systeme" }),
       h("p", { text: "Wird ins Vorbereitungs-Skript übernommen. Leer = Update-Server selbst bzw. Standard des Systems." }))),
