@@ -20,12 +20,12 @@ class Remote:
         if jump:
             a += ["-J", jump]
         if tunnel:
-            # Satellit:127.0.0.1:<tunnel_port>  ->  Update-Server:<listen_host>:<listen_port>
-            # Kanal 'Freigabe' -> Freigabe-Repo (listen_port), Kanal 'Sofort' und Labor -> Test-Repo (test_listen_port)
-            port = r.get("test_listen_port", 8081) if repo_kind(t) == "test" else r["listen_port"]
-            host = "127.0.0.1" if repo_kind(t) == "test" else r["listen_host"]
+            # Satellit:127.0.0.1:<tunnel_port>       ->  Repo 2 (Freigabe) – alle Systeme
+            # Satellit:127.0.0.1:<test_tunnel_port>  ->  Repo 1 (Test)     – nur Labor und Kanal Sofort
             a += ["-o", "ExitOnForwardFailure=yes",
-                  "-R", f"{r['tunnel_port']}:{host}:{port}"]
+                  "-R", f"{r['tunnel_port']}:{r['listen_host']}:{r['listen_port']}"]
+            if repo_kind(t) == "test":
+                a += ["-R", f"{r.get('test_tunnel_port', 3143)}:127.0.0.1:{r.get('test_listen_port', 8081)}"]
         a.append(f"{s['user']}@{t['host']}")
         return a
 

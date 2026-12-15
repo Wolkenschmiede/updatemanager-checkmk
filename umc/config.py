@@ -58,7 +58,8 @@ DEFAULTS = {
         "test_listen_port": 8081,        # Test-Repo aus Sicht des Update-Servers (nur lokal, fuer den Tunnel)
         "listen_host": "127.0.0.1",      # Repo aus Sicht des Update-Servers
         "listen_port": 80,
-        "tunnel_port": 3142,             # Port auf den Satelliten
+        "tunnel_port": 3142,             # Port auf den Satelliten: Repo 2 (Freigabe)
+        "test_tunnel_port": 3143,        # Port auf Labor-Systemen und im Kanal Sofort: Repo 1 (Test)
         "full_verify_days": 7,           # rpm-Spiegel: alle Pakete spaetestens nach so vielen Tagen erneut pruefen
         "sync_retries": 3,
         "sync_retry_wait_s": 120,
@@ -252,7 +253,7 @@ def master_target(cfg):
 
 
 # ---------------------------------------------------------------- Kanaele (Test- und Freigabe-Repo)
-CHANNELS = {"freigabe": "Freigegeben (Repo 2)", "sofort": "Sofort, ungetestet (Repo 1)"}
+CHANNELS = {"freigabe": "nur Freigegebenes (Repo 2)", "sofort": "auch Ungetestetes (Repo 2 + Repo 1)"}
 
 
 def channel_of(t):
@@ -263,7 +264,7 @@ def channel_of(t):
 
 
 def repo_kind(t):
-    """Aus welchem Repo ein System seine Pakete bekommt: 'freigabe' oder 'test'."""
+    """'freigabe' = nur Repo 2; 'test' = Repo 2 und zusaetzlich Repo 1 (Labor, Kanal Sofort)."""
     return "test" if channel_of(t) in ("sofort", "labor") else "freigabe"
 
 

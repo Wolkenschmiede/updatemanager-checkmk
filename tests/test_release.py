@@ -113,10 +113,13 @@ class AptReleaseFlow(unittest.TestCase):
         self.assertTrue(rel.migrate())
         test_fpr, prod_fpr = keys.fpr(repo.cfg, TEST), keys.fpr(repo.cfg, PROD)
         self.assertTrue(test_fpr and prod_fpr and test_fpr != prod_fpr)
-        self.assertEqual(repo.current_snapshot(p, TEST), snap1)
+        # ab 0.5.1: Freigegebenes liegt nur in Repo 2, Repo 1 ist leer (aber gueltig veroeffentlicht)
+        self.assertIsNone(repo.current_snapshot(p, TEST))
         self.assertEqual(repo.current_snapshot(p, PROD), snap1)
         self.assertEqual(repo.repo_versions(p, PROD), ["2.5.0p1"])
-        self.assertEqual(repo.repo_versions(p, TEST), ["2.5.0p1"])
+        self.assertEqual(repo.repo_versions(p, TEST), [])
+        self.assertEqual(repo.available_versions(p, TEST), ["2.5.0p1"])      # Labor/Sofort sehen beide Repos
+        self.assertTrue(load_state().get("repo1_nur_neues"))
         self.assertTrue(signed_by(pub / "ubuntu/dists/noble/InRelease", prod_fpr))
         self.assertTrue(signed_by(pub / "test/ubuntu/dists/noble/InRelease", test_fpr))
         self.assertTrue(signed_by(pub / "test/checkmk/dists/noble/InRelease", test_fpr))
@@ -127,7 +130,7 @@ class AptReleaseFlow(unittest.TestCase):
         cmk_deb("2.5.0p2")
         res = repo.fetch_version("2.5.0p2", [p])
         self.assertEqual(res, {"ubuntu-noble": "ok"})
-        self.assertEqual(repo.repo_versions(p, TEST), ["2.5.0p1", "2.5.0p2"])
+        self.assertEqual(repo.repo_versions(p, TEST), ["2.5.0p2"])
         self.assertEqual(repo.repo_versions(p, PROD), ["2.5.0p1"])
         self.assertTrue(any("2.5.0p2" in f.name for f in repo.published_checkmk_files(p, TEST)))
         self.assertFalse(any("2.5.0p2" in f.name for f in repo.published_checkmk_files(p, PROD)))
@@ -139,6 +142,11 @@ class AptReleaseFlow(unittest.TestCase):
         self.assertTrue(rel.set_test("checkmk", cmk_key("community", "2.5.0p2"), True, comment="Labor ok"))
         self.assertTrue(rel.release_checkmk("community", "2.5.0p2", comment="passt"))
         self.assertEqual(repo.repo_versions(p, PROD), ["2.5.0p1", "2.5.0p2"])
+        self.assertEqual(repo.repo_versions(p, TEST), [])                   # mit der Freigabe aus Repo 1 entfernt
+        self.assertFalse(any("2.5.0p2" in f.name for f in repo.published_checkmk_files(p, TEST)))
+        self.assertEqual(repo.verify_for_rollout(p, "community", "2.5.0p2", TEST), (True, ""))   # Labor: aus Repo 2
+        self.assertEqual(repo.fetch_version("2.5.0p2", [p]), {"ubuntu-noble": "ok"})          # kein neuer Download
+        self.assertEqual(repo.repo_versions(p, TEST), [])
         self.assertTrue(signed_by(pub / "checkmk/dists/noble/InRelease", prod_fpr))
         proto = pub / "freigaben" / "checkmk-community-2.5.0p2.json"
         self.assertTrue(keys.verify_detached(repo.cfg, PROD, proto))
@@ -157,7 +165,7 @@ class AptReleaseFlow(unittest.TestCase):
         # ---- Freigabe zurueckziehen
         self.assertTrue(rel.revoke_checkmk("community", "2.5.0p2", comment="Fehler beim Kunden"))
         self.assertEqual(repo.repo_versions(p, PROD), ["2.5.0p1"])
-        self.assertIn("2.5.0p2", repo.repo_versions(p, TEST))
+        self.assertNotIn("2.5.0p2", repo.repo_versions(p, TEST))            # Zurueckgezogenes kommt nicht zurueck
 
         # ---- Regel 'ungetestet' mit Wartezeit 0: automatische Freigabe – Major bleibt manuell
         repo.cfg["release"]["checkmk"] = {"mode": "ungetestet", "wait_days": 0}
@@ -170,6 +178,7 @@ class AptReleaseFlow(unittest.TestCase):
         self.assertNotIn("Checkmk 2.6.0p1", done)
         self.assertTrue(data()["checkmk"][cmk_key("community", "2.6.0p1")].get("major"))
         self.assertIn("2.5.0p4", repo.repo_versions(p, PROD))
+        self.assertNotIn("2.5.0p4", repo.repo_versions(p, TEST))
 
         # ---- Wartezeit
         repo.cfg["release"]["checkmk"] = {"mode": "ungetestet", "wait_days": 2}
@@ -187,6 +196,8 @@ class AptReleaseFlow(unittest.TestCase):
         self.assertFalse(rel.release_os("ubuntu-noble", snap2))
         self.assertTrue(rel.release_os("ubuntu-noble", snap2, allow_untested=True, comment="selbst geprueft"))
         self.assertEqual(repo.current_snapshot(p, PROD), snap2)
+        self.assertIsNone(repo.current_snapshot(p, TEST))                    # Repo 1 jetzt leer
+        self.assertTrue(signed_by(pub / "test/ubuntu/dists/noble/InRelease", test_fpr))
         self.assertTrue(signed_by(pub / "ubuntu/dists/noble/InRelease", prod_fpr))
         self.assertTrue(keys.verify_detached(repo.cfg, PROD, pub / "freigaben" / f"os-ubuntu-noble-{snap2}.json"))
         self.assertTrue(rel.revoke_os("ubuntu-noble"))
@@ -198,6 +209,7 @@ class AptReleaseFlow(unittest.TestCase):
         snap3 = new_os_stand(repo, p, "1.2", "20261203-050000")
         self.assertIn(f"ubuntu-noble {snap3}", rel.auto_release())
         self.assertEqual(repo.current_snapshot(p, PROD), snap3)
+        self.assertIsNone(repo.current_snapshot(p, TEST))
 
         # ---- Aufbewahrung je Repo
         repo.cfg["retention"]["test"].update({"checkmk_versions": 1, "os_snapshots": 1, "max_age_days": 0})
@@ -254,6 +266,34 @@ class RpmReleaseFlow(unittest.TestCase):
         self.assertTrue(signed_by(md_p, keys.fpr(repo.cfg, PROD), detached=f"{md_p}.asc"))
         self.assertTrue(signed_by(md_t, keys.fpr(repo.cfg, TEST), detached=f"{md_t}.asc"))
         self.assertEqual(repo.current_snapshot(p, PROD), snap)
+        # Repo 1 ist danach leer, aber als gueltiges, signiertes Repo erreichbar
+        self.assertIsNone(repo.current_snapshot(p, TEST))
+        self.assertNotIn("leer", repo.snapshots(p, TEST))
+        md_e = repo.pub(TEST) / "rpm" / "rocky-9" / "current" / "baseos" / "repodata" / "repomd.xml"
+        self.assertTrue(signed_by(md_e, keys.fpr(repo.cfg, TEST), detached=f"{md_e}.asc"))
+
+
+@unittest.skipUnless(have("aptly", "gpg", "dpkg-deb"), "aptly/gpg/dpkg-deb fehlen")
+class FirstStandTest(unittest.TestCase):
+    def test_first_os_stand_is_released_automatically(self):
+        """Neue Installation: ohne Repo 2 koennte kein System Pakete laden – der erste Stand geht direkt hinein."""
+        repo = fresh("first")
+        Releases(repo).migrate()
+        p = repo.profile("ubuntu-noble")
+        src = HOME_DIR / "rel" / "first.deb"
+        plain_deb(src, "hallo", "1.0")
+        repo.aptly("repo", "create", "-distribution=noble", "os-src", quiet=True)
+        repo.aptly("repo", "add", "os-src", str(src), quiet=True)
+        snap = "pub-ubuntu-noble-20261210-050000"
+        repo.aptly("snapshot", "create", snap, "from", "repo", "os-src", quiet=True)
+        self.assertTrue(repo.publish_snapshot(p, snap, TEST))
+        release.register_os(repo, p["id"], snap)
+        self.assertIsNone(repo.current_snapshot(p, PROD))
+        done = Releases(repo).auto_release()
+        self.assertIn(f"ubuntu-noble {snap} (erster Stand)", done)
+        self.assertEqual(repo.current_snapshot(p, PROD), snap)
+        self.assertIsNone(repo.current_snapshot(p, TEST))
+        self.assertEqual(data()["os"]["ubuntu-noble"][snap]["release"]["mode"], "erststand")
 
 
 # ================================================================ Kanaele, Tunnel, Planung, Vorbereitung
@@ -264,10 +304,11 @@ class ChannelTest(unittest.TestCase):
         r = Remote(cfg, Log(echo=False))
         a = r.ssh_args({"name": "k", "host": "h", "channel": "freigabe"}, tunnel=True)
         self.assertIn(f"3142:127.0.0.1:{cfg['repo']['listen_port']}", a)
-        a = r.ssh_args({"name": "k", "host": "h", "channel": "sofort"}, tunnel=True)
-        self.assertIn("3142:127.0.0.1:8081", a)
-        a = r.ssh_args({"name": "l", "host": "h", "role": "labor"}, tunnel=True)
-        self.assertIn("3142:127.0.0.1:8081", a)
+        self.assertNotIn("3143:127.0.0.1:8081", a)                           # nur Repo 2
+        for t in ({"name": "k", "host": "h", "channel": "sofort"}, {"name": "l", "host": "h", "role": "labor"}):
+            a = r.ssh_args(t, tunnel=True)
+            self.assertIn(f"3142:127.0.0.1:{cfg['repo']['listen_port']}", a)   # Repo 2 ...
+            self.assertIn("3143:127.0.0.1:8081", a)                           # ... und Repo 1
 
     def test_nginx_has_both_repos(self):
         from umc.setup import nginx_conf_text
@@ -280,6 +321,9 @@ class ChannelTest(unittest.TestCase):
 
         class FakeRepo:
             def repo_versions(self, prof, kind):
+                return ["2.5.0p2"] if kind == TEST else ["2.5.0p1"]
+
+            def available_versions(self, prof, kind):
                 return ["2.5.0p1", "2.5.0p2"] if kind == TEST else ["2.5.0p1"]
         cfg = cfg_for(HOME_DIR)
         upd = Updater(cfg, Log(echo=False), None, None, FakeRepo())
@@ -318,6 +362,9 @@ class ChannelTest(unittest.TestCase):
                 out = subprocess.run(["gpg", "--batch", "--with-colons", "--import-options", "show-only", "--import"],
                                      input=base64.b64decode(ring), capture_output=True).stdout.decode()
                 res[ch] = {ln.split(":")[9] for ln in out.splitlines() if ln.startswith("fpr")}
+                self.assertIn(f'WITH_REPO1="{1 if ch == "sofort" else 0}"', text)       # Repo 1 nur bei Sofort/Labor
+                self.assertIn('TEST_TUNNEL_PORT="3143"', text)
+                self.assertIn("URIs: $REPO1/$ID", text)
                 self.assertEqual(subprocess.run(["bash", "-n", str(path)]).returncode, 0)
                 if have("shellcheck"):
                     sc = subprocess.run(["shellcheck", "-S", "error", str(path)], capture_output=True, text=True)

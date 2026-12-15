@@ -274,13 +274,26 @@ class Updater:
                 warns.append(f"Uhrzeit weicht um {drift} s ab")
         path = repo_probe_path(prof)
         if path:
-            tp = self.cfg["repo"]["tunnel_port"]
-            probe = (f"exec 3<>/dev/tcp/127.0.0.1/{tp} && "
-                     f"printf 'HEAD {path} HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3")
-            rc, out = self.remote.out(t, probe, tunnel=True, timeout=60)
-            if rc != 0 or " 200" not in out:
-                errs.append(f"Repo ueber Tunnel nicht erreichbar ({(out.splitlines() or ['rc ' + str(rc)])[0][:60]}) "
-                            "– Repo synchronisiert?")
+            ports = [(self.cfg["repo"]["tunnel_port"], "Repo 2 (Freigabe)")]
+            if repo_kind(t) == TEST:
+                ports.append((self.cfg["repo"].get("test_tunnel_port", 3143), "Repo 1 (Test)"))
+            for tp, label in ports:
+                probe = (f"exec 3<>/dev/tcp/127.0.0.1/{tp} && "
+                         f"printf 'HEAD {path} HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3")
+                rc, out = self.remote.out(t, probe, tunnel=True, timeout=60)
+                if rc != 0 or " 200" not in out:
+                    errs.append(f"{label} ueber Tunnel nicht erreichbar ({(out.splitlines() or ['rc ' + str(rc)])[0][:60]})"
+                                " – Repo synchronisiert? Update-Server eingerichtet (Menue Einstellungen -> Update-Server)?")
+        if prof and not self.dry:
+            tport = self.cfg["repo"].get("test_tunnel_port", 3143)
+            rc, _ = self.remote.out(t, f"grep -rqs '127.0.0.1:{tport}' /etc/apt/sources.list.d /etc/yum.repos.d "
+                                       "/etc/zypp/repos.d")
+            if repo_kind(t) == TEST and rc != 0:
+                errs.append("Repo 1 fehlt in den Paketquellen (Vorbereitung aelter als 0.5.1) – "
+                            "Vorbereitung erneut ausfuehren")
+            elif repo_kind(t) == PROD and rc == 0:
+                warns.append("Paketquellen enthalten auch Repo 1, das System ist aber im Kanal 'nur Freigegebenes' – "
+                             "Vorbereitung erneut ausfuehren")
         rc, out = self.remote.out(t, "df -Pm / | awk 'NR==2{print $4}'")
         if rc == 0 and out.isdigit() and int(out) < 2048:
             warns.append(f"Nur {out} MB frei auf /")
@@ -488,8 +501,8 @@ class Updater:
             record(name, "checkmk", True, f"aktuell ({cur_base})", version=cur_base)
             return True, f"bereits aktuell ({cur_base})"
         kind = repo_kind(t)
-        if not prof or target not in self.repo.repo_versions(prof, kind):
-            where = "Freigabe-Repo" if kind == PROD else "Test-Repo"
+        if not prof or target not in self.repo.available_versions(prof, kind):
+            where = "Freigabe-Repo (Repo 2)" if kind == PROD else "Repo 1 oder Repo 2"
             return self._fail(name, "checkmk", f"Checkmk {target} fuer {info['label']} nicht im {where}")
         sig_ok, sig_msg = self.repo.verify_for_rollout(prof, ck["edition"], target, kind)
         if not sig_ok:
@@ -573,7 +586,7 @@ class Updater:
 
     def _versions(self, st):
         """Versionen, die diese Site bekommen kann – aus dem Repo ihres Kanals (Freigabe oder Test)."""
-        return self.repo.repo_versions(st["prof"], repo_kind(st["t"])) if st["prof"] else []
+        return self.repo.available_versions(st["prof"], repo_kind(st["t"])) if st["prof"] else []
 
     def _best_patch(self, st):
         """Neuester Patch im Repo (des Kanals) fuer den Zweig dieser Site (oder None)."""

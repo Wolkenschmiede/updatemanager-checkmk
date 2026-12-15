@@ -42,6 +42,7 @@ PKG_DIR = STATE_DIR / "pakete"
 DL_BASE = os.environ.get("UMC_DL_BASE", "https://download.checkmk.com/checkmk")
 STAMP_RE = r"(\d{8}-\d{4,6})"
 KEEP_REJECTED = 5                   # so viele abgelehnte Dateien bleiben zur Untersuchung liegen
+EMPTY = "leer"          # Name des leeren Stands in Repo 1 (rpm: Verzeichnis, apt: Snapshot leer-<profil>)
 DEB_RE = re.compile(r"^check-mk-([a-z]+)-(\d+\.\d+\.\d+(?:p\d+)?)_0\.([a-z0-9]+)_amd64\.deb$")
 RPM_RE = re.compile(r"^check-mk-([a-z]+)-(\d+\.\d+\.\d+(?:p\d+)?)-([a-z0-9]+)-\d+\.x86_64\.rpm$")
 
@@ -333,7 +334,7 @@ class Repo:
         rpm: die Staende im Verzeichnis des Repos."""
         if p["family"] != "apt":
             d = self.pub(kind) / "rpm" / p["id"] / "snapshots"
-            return sorted(x.name for x in d.iterdir()) if d.exists() else []
+            return sorted(x.name for x in d.iterdir() if x.name != EMPTY) if d.exists() else []
         rc, out = self.aptly("snapshot", "list", "-raw", mutating=False, quiet=True)
         names = [n for n in out.split() if self._snap_stamp(p, n)] if rc == 0 else []
         return sorted(names, key=lambda n: self._snap_stamp(p, n))
@@ -352,13 +353,56 @@ class Repo:
         update_state(lambda s: s.update({"repo_snapshots": {"time": now().isoformat(timespec="seconds"), **data}}))
 
     def current_snapshot(self, p, kind=PROD):
+        """Veroeffentlichter Stand eines Repos – None, wenn nichts oder der leere Stand veroeffentlicht ist."""
         if p["family"] != "apt":
             cur = self.pub(kind) / "rpm" / p["id"] / "current"
-            return os.readlink(cur).split("/")[-1] if cur.is_symlink() else None
+            name = os.readlink(cur).split("/")[-1] if cur.is_symlink() else None
+            return None if name == EMPTY else name
         rc, out = self.aptly("publish", "show", p["codename"], self.prefix(kind, p["distro"]),
                              mutating=False, quiet=True)
         m = re.search(r"main:\s+(\S+)", out) if rc == 0 else None
-        return m.group(1) if m else None
+        return m.group(1) if m and not m.group(1).startswith(f"{EMPTY}-") else None
+
+    def publish_empty(self, p, kind=TEST):
+        """Leeren Stand veroeffentlichen: Repo 1 enthaelt nach einer Freigabe nichts mehr fuer dieses
+        Betriebssystem. Die Paketquellen der Systeme bleiben gueltig (signierte, leere Paketliste)."""
+        if self.dry:
+            self.log.info(dim(f"[DRY-RUN] {p['id']}: Repo {'1' if kind == TEST else '2'} ohne Stand"))
+            return True
+        if p["family"] == "apt":
+            name = f"{EMPTY}-{p['id']}"
+            prefix = self.prefix(kind, p["distro"])
+            with self._pub_lock:
+                if self.aptly("snapshot", "show", name, mutating=False, quiet=True)[0] != 0:
+                    if self.aptly("repo", "show", name, mutating=False, quiet=True)[0] != 0 and \
+                            self.aptly("repo", "create", f"-distribution={p['codename']}", "-component=main", name,
+                                       quiet=True)[0]:
+                        return False
+                    if self.aptly("snapshot", "create", name, "from", "repo", name, quiet=True)[0]:
+                        return False
+                if (prefix, p["codename"]) in self.published():
+                    rc, _ = self.aptly("publish", "switch", *self._gpg(kind), p["codename"], prefix, name, quiet=True)
+                else:
+                    rc, _ = self.aptly("publish", "snapshot", *self._gpg(kind), "-architectures=amd64",
+                                       f"-distribution={p['codename']}", "-component=main", name, prefix, quiet=True)
+            if rc:
+                self.log.err(f"{p['id']}: leerer Stand konnte nicht veroeffentlicht werden")
+            ok = rc == 0
+        else:
+            d = self.pub(kind) / "rpm" / p["id"] / "snapshots" / EMPTY
+            names = [r["name"] for r in p.get("repos", []) if r.get("enabled", True)] or ["leer"]
+            for n in names:
+                rd = d / n
+                if not (rd / "repodata" / "repomd.xml").exists():
+                    rd.mkdir(parents=True, exist_ok=True)
+                    if not shutil.which("createrepo_c") or run(["createrepo_c", "-q", str(rd)], self.log)[0]:
+                        self.log.err(f"{p['id']}: leeres Repo konnte nicht angelegt werden (createrepo_c?)")
+                        return False
+            if not self._sign_repomd(d, kind):
+                return False
+            ok = self._rpm_switch(p, EMPTY, kind)
+        self.remember_snapshots()
+        return ok
 
     def publish_os(self, p, snap, kind):
         """Einen Stand im Test- oder Freigabe-Repo veroeffentlichen."""
@@ -472,11 +516,13 @@ class Repo:
             self.log.err(f"{p['id']}: neuer Stand wird NICHT veroeffentlicht – der bisherige bleibt aktiv")
             return False
         ts = stamp()
-        cur = self.current_snapshot(p, TEST)
+        cur, cur_dir = self.current_snapshot(p, TEST), pub
+        if not cur:                                    # Repo 1 leer: mit dem freigegebenen Stand vergleichen
+            cur, cur_dir = self.current_snapshot(p, PROD), self.pub(PROD) / "rpm" / p["id"]
         if cur and not self.dry:
             def listing(root):
                 return {(str(f.relative_to(root)), f.stat().st_size) for f in Path(root).rglob("*.rpm")}
-            if listing(pub / "snapshots" / cur) == {(str(Path(r["name"]) / f.relative_to(base / r["name"])),
+            if listing(cur_dir / "snapshots" / cur) == {(str(Path(r["name"]) / f.relative_to(base / r["name"])),
                                                      f.stat().st_size) for r in repos
                                                     for f in (base / r["name"]).rglob("*.rpm")}:
                 self.log.ok(f"{p['id']}: keine neuen Pakete – Stand {cur} bleibt")
@@ -774,9 +820,15 @@ class Repo:
         return bad
 
     def verify_for_rollout(self, p, edition, ver, kind=PROD):
-        """Unmittelbar vor dem Ausrollen: die veroeffentlichte Datei erneut gegen die Signatur pruefen."""
-        files = [f for f in self.published_checkmk_files(p, kind)
-                 if (m := (DEB_RE if p["family"] == "apt" else RPM_RE).match(f.name)) and m[1] == edition and m[2] == ver]
+        """Unmittelbar vor dem Ausrollen: die veroeffentlichte Datei erneut gegen die Signatur pruefen.
+        Labor und Kanal Sofort (kind=TEST) bekommen Repo 1 und Repo 2 – die Datei kann in beiden liegen."""
+        def find(k):
+            return [f for f in self.published_checkmk_files(p, k)
+                    if (m := (DEB_RE if p["family"] == "apt" else RPM_RE).match(f.name)) and m[1] == edition
+                    and m[2] == ver]
+        files = find(kind)
+        if not files and kind == TEST:
+            files, kind = find(PROD), PROD
         if not files and p["family"] == "apt":
             # apt: Liegt die veroeffentlichte Datei woanders als erwartet, die Ablage pruefen. Die Systeme pruefen
             # ohnehin die Pruefsumme aus der signierten Release-Datei, die beim Aufnehmen der Datei entstand.
@@ -787,7 +839,7 @@ class Repo:
             if self.dry:
                 return True, ""
             return False, (f"check-mk-{edition}-{ver} ist fuer {p['id']} nicht im "
-                           f"{'Freigabe' if kind == PROD else 'Test'}-Repo")
+                           f"{'Freigabe-Repo (Repo 2)' if kind == PROD else 'Test-Repo (Repo 1) oder Freigabe-Repo'}")
         for f in files:
             res = self._verify_or_none(f, f.name)
             if res is None:
@@ -893,12 +945,13 @@ class Repo:
         return self.pub(kind) / "rpm" / p["id"] / "checkmk"
 
     def _wanted_checkmk(self, p, kind):
-        """Dateien der Ablage, die in ein Repo gehoeren: Test = alle, Freigabe = nur freigegebene Versionen."""
+        """Dateien der Ablage, die in ein Repo gehoeren.
+        Repo 1 (Test): nur, was noch nicht freigegeben ist (neu, im Test, getestet). Repo 2 (Freigabe): nur
+        freigegebene Versionen. Eine Version liegt also nie in beiden Repos."""
         files = self.checkmk_files(p)
-        from .release import released_set, test_removed
+        from .release import in_repo1, released_set
         if kind == TEST:
-            gone = test_removed(p["id"])
-            return [d for d in files if (d["edition"], d["version"]) not in gone]
+            return [d for d in files if in_repo1(d["edition"], d["version"])]
         rel = released_set(p["id"])
         return [d for d in files if (d["edition"], d["version"]) in rel]
 
@@ -993,10 +1046,16 @@ class Repo:
         return sorted(res, key=lambda d: vparse(d["version"]))
 
     def repo_versions(self, p, kind=PROD):
-        """Versionen der eingestellten Edition, die ein System dieses Betriebssystems bekommen kann.
-        Freigabe-Repo: nur freigegebene; Test-Repo: alles in der Ablage."""
+        """Versionen der eingestellten Edition in einem Repo (Repo 1 = noch nicht freigegeben, Repo 2 = freigegeben)."""
         ed = self.cfg["checkmk"]["edition"]
         return [d["version"] for d in self._wanted_checkmk(p, kind) if d["edition"] == ed]
+
+    def available_versions(self, p, kind=PROD):
+        """Was ein System bekommen kann: Kanal Freigabe nur Repo 2, Labor und Kanal Sofort Repo 2 und Repo 1."""
+        vs = set(self.repo_versions(p, PROD))
+        if kind == TEST:
+            vs |= set(self.repo_versions(p, TEST))
+        return sorted(vs, key=lambda v: vparse(v) or (0,))
 
     def all_versions(self, kind=PROD):
         vs = set()
@@ -1033,8 +1092,8 @@ class Repo:
             systems.append(dict(m, role="master"))
         master_base = vbase((inv.get(m.get("name"), {}) or {}).get("checkmk") or "")
         unknown_profile = [s["name"] for s in systems if s.get("site") and not (inv.get(s["name"]) or {}).get("profile")]
-        from .release import data as _rd, released_set, test_removed
-        rel_data, gone = _rd()["checkmk"], test_removed(None)
+        from .release import data as _rd, in_repo1, released_set
+        rel_data = _rd()["checkmk"]
         released = {pid: released_set(pid) for pid in self.cfg["os_profiles"]}
         out = []
         for p in self.cfg["os_profiles"].values():
@@ -1073,7 +1132,7 @@ class Repo:
                             "file": f.name, "size": f.stat().st_size if f.exists() else 0,
                             "used_by": users, "removable": removable, "reason": reason,
                             "status": rel_e.get("status", "neu"),
-                            "in_test": (e, v) not in gone, "in_freigabe": (e, v) in released.get(p["id"], set())})
+                            "in_test": in_repo1(e, v), "in_freigabe": (e, v) in released.get(p["id"], set())})
         return sorted(out, key=lambda x: (x["profile"], vparse(x["version"]), x["edition"]))
 
     def delete_checkmk(self, p, edition, ver):
@@ -1252,8 +1311,9 @@ class Repo:
         res = {}
         for p in profiles or self.profiles():
             self.ensure_checkmk_repo(p)              # legt Repos an bzw. uebernimmt alte Struktur
-            if self.in_repo(p, ver, TEST):
-                self.log.info(f"  {ver} fuer {p['id']}: bereits im Repo")
+            ed = self.cfg["checkmk"]["edition"]
+            if any(d["edition"] == ed and d["version"] == ver for d in self.checkmk_files(p)):
+                self.log.info(f"  {ver} fuer {p['id']}: bereits vorhanden")
                 res[p["id"]] = "ok"
                 continue
             try:

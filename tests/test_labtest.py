@@ -100,6 +100,14 @@ class FakeRepo:
     def repo_versions(self, p, kind=PROD):
         return ["2.5.0p1", "2.5.0p2", "2.5.0p3"]
 
+    def available_versions(self, p, kind=PROD):
+        return ["2.5.0p1", "2.5.0p2", "2.5.0p3"]
+
+    def publish_empty(self, p, kind=TEST):
+        self.published.append(("leer", kind))
+        self.cur[kind] = None
+        return True
+
     def current_snapshot(self, p, kind=PROD):
         return self.cur.get(kind)
 

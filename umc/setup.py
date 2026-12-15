@@ -584,9 +584,12 @@ PREP_TEMPLATE = r"""#!/bin/bash
 set -euo pipefail
 SVC_USER="@@SVC_USER@@"
 TUNNEL_PORT="@@TUNNEL_PORT@@"
+TEST_TUNNEL_PORT="@@TEST_TUNNEL_PORT@@"
+WITH_REPO1="@@WITH_REPO1@@"        # 1 = Labor / Kanal Sofort: zusaetzlich Repo 1 (Test)
 NTP_SERVER="@@NTP@@"
 TZONE="@@TZ@@"
-REPO="http://127.0.0.1:$TUNNEL_PORT"
+REPO="http://127.0.0.1:$TUNNEL_PORT"           # Repo 2 (Freigabe)
+REPO1="http://127.0.0.1:$TEST_TUNNEL_PORT"     # Repo 1 (Test)
 BK=/root/updatemanager-backup-sources
 
 [ "$(id -u)" -eq 0 ] || { echo "Bitte mit sudo ausfuehren."; exit 1; }
@@ -711,6 +714,23 @@ Suites: $VERSION_CODENAME
 Components: main
 Signed-By: $KEYFILE_APT
 SRC
+  if [ "$WITH_REPO1" = 1 ]; then
+    cat >> /etc/apt/sources.list.d/updatemanager.sources <<SRC
+
+# Repo 1 (Test) – nur Labor und Kanal Sofort: Neues, das noch nicht freigegeben ist
+Types: deb
+URIs: $REPO1/$ID
+Suites: $VERSION_CODENAME
+Components: main
+Signed-By: $KEYFILE_APT
+
+Types: deb
+URIs: $REPO1/checkmk
+Suites: $VERSION_CODENAME
+Components: main
+Signed-By: $KEYFILE_APT
+SRC
+  fi
   ;;
 dnf)
   # Herstellerschluessel aus den bisherigen Repo-Dateien (nicht aus unseren eigenen; sonst aus der Sicherung)
@@ -729,6 +749,18 @@ dnf)
     echo "[umc-checkmk]"; echo "name=updatemanager-checkmk Checkmk"
     echo "baseurl=$REPO/rpm/$PROFILE/checkmk/"; echo "enabled=1"
     echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=$RPM_KEYS file://$KEYFILE_CMK"
+    if [ "$WITH_REPO1" = 1 ]; then
+      echo; echo "# Repo 1 (Test) – nur Labor und Kanal Sofort"
+      for r in $REPOS; do
+        echo "[umc-test-$r]"; echo "name=updatemanager-checkmk Repo 1 $PROFILE $r"
+        echo "baseurl=$REPO1/rpm/$PROFILE/current/$r/"; echo "enabled=1"; echo "skip_if_unavailable=True"
+        echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=${VENDOR_KEY:+$VENDOR_KEY }$RPM_KEYS"
+        echo
+      done
+      echo "[umc-test-checkmk]"; echo "name=updatemanager-checkmk Repo 1 Checkmk"
+      echo "baseurl=$REPO1/rpm/$PROFILE/checkmk/"; echo "enabled=1"; echo "skip_if_unavailable=True"
+      echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=$RPM_KEYS file://$KEYFILE_CMK"
+    fi
   } > /etc/yum.repos.d/updatemanager-checkmk.repo
   ;;
 zypper)
@@ -739,6 +771,14 @@ zypper)
   done
   printf '[umc-checkmk]\nname=updatemanager-checkmk Checkmk\nbaseurl=%s/rpm/%s/checkmk/\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\npkg_gpgcheck=1\nrepo_gpgcheck=1\ngpgkey=%s file://%s\n' \
     "$REPO" "$PROFILE" "$RPM_KEYS" "$KEYFILE_CMK" > /etc/zypp/repos.d/updatemanager-checkmk.repo
+  rm -f /etc/zypp/repos.d/updatemanager-test-*.repo
+  if [ "$WITH_REPO1" = 1 ]; then
+    for r in $REPOS checkmk; do
+      [ "$r" = checkmk ] && u="$REPO1/rpm/$PROFILE/checkmk/" || u="$REPO1/rpm/$PROFILE/current/$r/"
+      printf '[umc-test-%s]\nname=updatemanager-checkmk Repo 1 %s\nbaseurl=%s\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\nrepo_gpgcheck=1\npkg_gpgcheck=1\ngpgkey=%s file://%s\n' \
+        "$r" "$r" "$u" "$RPM_KEYS" "$KEYFILE_CMK" > "/etc/zypp/repos.d/updatemanager-test-$r.repo"
+    done
+  fi
   ;;
 esac
 
@@ -827,12 +867,15 @@ def prepare_script(cfg, t, log):
         "@@NAME@@": t["name"], "@@HOST@@": t["host"], "@@DATE@@": f"{now():%d.%m.%Y %H:%M}",
         "@@SERVER@@": socket.gethostname(), "@@FILE@@": fname,
         "@@SVC_USER@@": cfg["ssh"]["user"], "@@TUNNEL_PORT@@": str(cfg["repo"]["tunnel_port"]),
+        "@@TEST_TUNNEL_PORT@@": str(cfg["repo"].get("test_tunnel_port", 3143)),
+        "@@WITH_REPO1@@": "1" if ch in ("sofort", "labor") else "0",
         "@@NTP@@": cfg.get("ntp_server", ""), "@@TZ@@": cfg["schedule"]["timezone"],
         "@@RPM_CASES@@": _rpm_cases(cfg), "@@PUBKEY@@": pk, "@@REPOKEY@@": key.strip(),
         "@@CMKKEYFILE@@": CMK_KEY_RPM, "@@CMKKEY@@": cmk_key.strip(),
         "@@APTKEYRING@@": apt_ring, "@@TESTKEY@@": test_key.strip(), "@@CHANNEL@@": ch,
-        "@@CHANNEL_TEXT@@": {"freigabe": "nur freigegebene Pakete (Freigabe-Repo)",
-                             "sofort": "ungetestet aus dem Test-Repo", "labor": "Labor-System (Test-Repo)"}[ch],
+        "@@CHANNEL_TEXT@@": {"freigabe": "nur Freigegebenes (Repo 2)",
+                             "sofort": "auch Ungetestetes (Repo 2 + Repo 1)",
+                             "labor": "Labor-System (Repo 2 + Repo 1)"}[ch],
     }.items():
         text = text.replace(k, v)
     path = PREP_DIR / fname

@@ -162,7 +162,7 @@ class LabTest:
                 return None, f"Ruecksetzen auf {base} nicht moeglich: {r[1]}"
             cur = base
             steps.append(f"auf {base} zurueckgesetzt")
-        elif base and vparse(cur) < vparse(base) and prof and base in self.repo.repo_versions(prof, TEST):
+        elif base and vparse(cur) < vparse(base) and prof and base in self.repo.available_versions(prof, TEST):
             self.log.step(f"Labor {name}: erst auf den Produktivstand {base} bringen")
             r = self.upd.checkmk_update_site(t, base, allow_major=True)
             if r[0] is not True:
@@ -240,8 +240,11 @@ class LabTest:
                 rows.append({"name": t["name"], "ok": st, "msg": msg})
                 (self.log.ok if st is True else self.log.err if st is False else self.log.warn)(f"  {t['name']}: {msg}")
         finally:
-            if switched and cur_test:
-                self.repo.publish_os(p, cur_test, TEST)
+            if switched:                            # Repo 1 wieder so wie vorher (ggf. leer)
+                if cur_test:
+                    self.repo.publish_os(p, cur_test, TEST)
+                else:
+                    self.repo.publish_empty(p, TEST)
         return self._finish(pid, snap, title, rows, down, notify)
 
     def _os_one(self, t, info, reset):
