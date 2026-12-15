@@ -37,7 +37,7 @@ Befehle:
   checkmk-check          beim Hersteller nach neuen Checkmk-Versionen suchen und laden
   checkmk-fetch VERSION  bestimmte Checkmk-Version für alle Betriebssysteme ins Repo laden
   checkmk-import DATEI   Checkmk-Paket von Hand aufnehmen (nur mit gültiger Signatur; --profile ID);
-                         --repo freigabe: selbst getestet -> direkt ins Freigabe-Repo (--kommentar TEXT)
+                         --repo freigabe: selbst getestet -> direkt in Repo 2 (--kommentar TEXT)
   verify-repo            Herstellersignaturen aller Pakete im Repo prüfen (Checkmk + rpm-Spiegel)
   vendor-keys            Herstellerschlüssel der rpm-Spiegel anzeigen; 'vendor-keys import PROFIL QUELLE'
                          (https-Adresse oder Datei), 'vendor-keys reset PROFIL' (beim nächsten Sync neu laden)
@@ -75,10 +75,10 @@ Repo 1 (Test) und Repo 2 (Freigabe):
   auto-release           automatische Freigaben jetzt prüfen (läuft sonst mit Repo-Sync und Wartungslauf)
 
 Export und Import (Archiv mit signiertem Manifest):
-  repo-export            Freigabe-Repo als Archiv nach <repo>/export/ (--repo test, --profile ID, --nur-checkmk,
+  repo-export            Repo 2 (Freigabe) als Archiv nach <repo>/export/ (--repo test, --profile ID, --nur-checkmk,
                          --format tar|tar.gz; Standard tar.gz). Die letzten 5 Exporte bleiben.
   repo-import DATEI      Archiv prüfen und übernehmen: Signatur des Manifests, Prüfsummen, Herstellersignaturen;
-                         Ziel Test-Repo (--repo freigabe: direkt freigeben). --schluessel FINGERABDRUCK: Export
+                         Ziel Repo 1 (--repo freigabe: direkt freigeben). --schluessel FINGERABDRUCK: Export
                          eines anderen Update-Servers (Fingerabdruck vorher abgleichen)
 
 Optionen:
@@ -333,7 +333,7 @@ def print_lab_systems(cfg):
     for r in rows:
         print(f"{r['name']:<18} {r['host']:<18} Site {r['site'] or '–':<10} {r['label'] or 'noch nicht erfasst':<28} "
               f"Checkmk {r['checkmk'] or '–'}" + ("" if r["enabled"] else "  (deaktiviert)"))
-    tests = last_tests(8)
+    tests = last_tests(8, cfg)
     if tests:
         print("\nLetzte Labortests:")
     for t in tests:

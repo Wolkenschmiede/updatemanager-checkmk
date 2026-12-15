@@ -11,7 +11,7 @@ liegt er schon in der Vergangenheit, wird er nicht nachgeholt (siehe mark_past).
 """
 import datetime as _dt
 
-from .common import (WEEKDAYS, load_state, parse_weekdays, tznow, update_state, weekdays_de)
+from .common import (DAY_DE, WEEKDAYS, load_state, parse_weekdays, tznow, update_state, weekdays_de)
 
 SYNC_CATCHUP_H = 6
 
@@ -87,13 +87,14 @@ def next_runs(cfg):
             continue
         nxt_win = st_
         break
-    fmt = "%a %d.%m. %H:%M"
-    out = [f"Repo-Sync: täglich {s['repo_sync']}  ->  nächster Lauf {nxt_sync.strftime(fmt)}"]
+    def fmt(t):                      # deutscher Wochentag, unabhängig von der Spracheinstellung des Systems
+        return f"{DAY_DE[WEEKDAYS[t.weekday()]]} {t:%d.%m. %H:%M}"
+    out = [f"Repo-Sync: täglich {s['repo_sync']} → nächster Lauf {fmt(nxt_sync)}"]
     if nxt_win:
         running = nxt_win <= now
-        out.append(f"Wartungsfenster: {weekdays_de(s['weekdays'])} {s['start']}-{s['end']}  ->  "
+        out.append(f"Wartungsfenster: {weekdays_de(s['weekdays'])} {s['start']}–{s['end']} → "
                    + ("läuft jetzt (Lauf startet innerhalb einer Minute)" if running else
-                      f"nächster Lauf {nxt_win.strftime(fmt)}"))
+                      f"nächster Lauf {fmt(nxt_win)}"))
     return out
 
 

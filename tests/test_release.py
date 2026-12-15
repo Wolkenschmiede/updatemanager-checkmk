@@ -115,7 +115,12 @@ class AptReleaseFlow(unittest.TestCase):
         self.assertTrue(test_fpr and prod_fpr and test_fpr != prod_fpr)
         # ab 0.5.1: Freigegebenes liegt nur in Repo 2, Repo 1 ist leer (aber gueltig veroeffentlicht)
         self.assertIsNone(repo.current_snapshot(p, TEST))
+        self.assertEqual(repo.published_snapshot(p, TEST), "")             # leer, nicht "nicht lesbar"
         self.assertEqual(repo.current_snapshot(p, PROD), snap1)
+        # Menue/Weboberflaeche zeigen nach der Umstellung nichts mehr in Repo 1 (gemerkter Stand aufgefrischt)
+        from umc.overview import repo_listing, snapshots_now
+        self.assertEqual(snapshots_now(repo.cfg, repo)[p["id"]], {"test": None, "freigabe": snap1})
+        self.assertEqual([x for x in repo_listing(repo.cfg, repo)["repo1"] if x["kind"] == "os"], [])
         self.assertEqual(repo.repo_versions(p, PROD), ["2.5.0p1"])
         self.assertEqual(repo.repo_versions(p, TEST), [])
         self.assertEqual(repo.available_versions(p, TEST), ["2.5.0p1"])      # Labor/Sofort sehen beide Repos
@@ -386,6 +391,30 @@ class ChannelTest(unittest.TestCase):
         self.assertEqual(config.release_policy(cfg, "rocky-9")["mode"], "ungetestet")
         self.assertEqual(config.release_policy(cfg, "ubuntu-noble")["mode"], "nach_test")
         self.assertEqual(config.release_policy(cfg, "checkmk")["mode"], "manuell")
+
+
+class SnapshotsNowTest(unittest.TestCase):
+    """Leeres Repo 1 darf nicht durch einen veralteten gemerkten Stand überdeckt werden."""
+
+    def test_empty_vs_unreadable(self):
+        from unittest import mock
+        from umc import overview
+        cfg = {"os_profiles": {"u": {"id": "u", "family": "apt"}}}
+
+        class R:
+            def __init__(self, v):
+                self.v = v
+
+            def published_snapshot(self, p, kind):
+                return self.v[kind]
+        cache = {"repo_snapshots": {"u": {"test_current": "alt", "current": "alt"}}}
+        with mock.patch.object(overview, "load_state", return_value=cache):
+            self.assertEqual(overview.snapshots_now(cfg, R({TEST: "", PROD: "neu"}))["u"],
+                             {"test": None, "freigabe": "neu"})
+            self.assertEqual(overview.snapshots_now(cfg, R({TEST: None, PROD: None}))["u"],
+                             {"test": "alt", "freigabe": "alt"})              # aptly belegt -> gemerkter Stand
+            self.assertEqual(overview.snapshots_now(cfg, R({TEST: "x", PROD: "y"}), busy=True)["u"],
+                             {"test": "alt", "freigabe": "alt"})
 
 
 if __name__ == "__main__":

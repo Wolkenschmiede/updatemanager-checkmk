@@ -104,6 +104,8 @@ def menu(title, items, back="Zurück", info=None, help=None):
         print(f"  {bold('0')}) {back}")
         while True:
             v = _input("Auswahl: ").strip().lower()
+            if not v:                       # nur Enter: einfach erneut fragen
+                continue
             if v in ("0", "q"):
                 return None
             if v in keys:

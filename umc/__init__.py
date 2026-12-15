@@ -1,2 +1,2 @@
 """updatemanager-checkmk – zentrale Update-Steuerung für Checkmk-Satelliten."""
-VERSION = "0.5.1"
+VERSION = "0.5.2"

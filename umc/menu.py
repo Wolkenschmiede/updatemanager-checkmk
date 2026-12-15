@@ -139,7 +139,7 @@ def status_view(ctx, wait=True):
             nxt = yellow(f"-> {plan['major']['targets'][t['name']]} (Major)")
         rows.append([role, t["name"], info["label"], green("OK"), pend_s, f"{cmk} {nxt}".strip(),
                      _ts(h.get("os")), _ts(h.get("checkmk"))])
-    table(["Rolle", "Name", "Betriebssystem", "SSH", "OS-Upd.", "Checkmk (-> nächster Lauf)",
+    table(["Rolle", "Name", "Betriebssystem", "SSH", "OS-Upd.", "Checkmk (→ nächster Lauf)",
            "Letztes OS-Update", "Letztes CMK-Update"], rows)
     for b in plan.get("blocked", []):
         print(yellow(f"  ! {b}"))
@@ -400,7 +400,7 @@ def repo_menu(ctx):
         k = menu("Repository", [
             ("1", "Jetzt aktualisieren (Systeme erfassen, Checkmk prüfen, Spiegel synchronisieren)"),
             ("2", "Systeme erfassen (OS, Pakete, Checkmk-Version)"),
-            ("3", "OS-Stände anzeigen / im Freigabe-Repo veröffentlichen (Rollback)"),
+            ("3", "OS-Stände anzeigen / in Repo 2 veröffentlichen (Rollback)"),
             ("4", "Alte Repo-Stände aufräumen"),
             ("5", "Checkmk: nach neuen Versionen suchen (Patch + Major)"),
             ("6", "Checkmk: bestimmte Version laden"),
@@ -427,9 +427,9 @@ def repo_menu(ctx):
             header(f"Repo-Stände {p['id']}")
             table(["Nr", "Stand", "Status", ""],
                   [[i, fmt_snapshot(s_), STATUS.get((entries.get(s_) or {}).get("status"), "–"),
-                    (green("Freigabe-Repo ") if s_ == cur else "") + (dim("Test-Repo") if s_ == tcur else "")]
+                    (green("Repo 2 ") if s_ == cur else "") + (dim("Repo 1") if s_ == tcur else "")]
                    for i, s_ in enumerate(snaps, 1)])
-            if snaps and ask_yes("Einen Stand im Freigabe-Repo veröffentlichen (Freigabe bzw. Rollback)?", False):
+            if snaps and ask_yes("Einen Stand in Repo 2 veröffentlichen (Freigabe bzw. Rollback)?", False):
                 n = ask("Nummer", validate=lambda x: None if x.isdigit() and 1 <= int(x) <= len(snaps) else "Nummer")
                 snap = snaps[int(n) - 1]
                 e = entries.get(snap) or {}
@@ -438,7 +438,7 @@ def repo_menu(ctx):
                                             False):
                     continue
                 _run_logged(ctx, "freigabe", lambda lg, r, a, rp, u: Releases(rp).release_os(
-                    p["id"], snap, allow_untested=True, comment="Menü Repository -> ältere Stände"))
+                    p["id"], snap, allow_untested=True, comment="Menü 5 → 1 → 3 (ältere Stände)"))
             else:
                 pause()
         elif k == "4":
@@ -615,7 +615,7 @@ def master_version(cfg, api, upd):
 
 
 def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
-    """Täglicher Lauf: Systeme erfassen, neue Checkmk-Versionen und OS-Stände ins Test-Repo laden,
+    """Täglicher Lauf: Systeme erfassen, neue Checkmk-Versionen und OS-Stände in Repo 1 laden,
     automatische Freigaben prüfen, aufräumen."""
     from .notify import Notifier
     from .release import Releases
@@ -630,10 +630,10 @@ def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
     errs_before = log.errors
     res = repo.check_checkmk(master_version(cfg, api, upd))
     cmk_failed = log.errors > errs_before
-    log.step("Spiegel synchronisieren (neue Stände ins Test-Repo)")
+    log.step("Spiegel synchronisieren (neue Stände in Repo 1)")
     ok = repo.sync()
     from .notify import announce_new, os_major_check, remind_waiting
-    announce_new(cfg, log, repo, repo.dry)            # sofort melden, was neu im Test-Repo ist
+    announce_new(cfg, log, repo, repo.dry)            # sofort melden, was neu in Repo 1 ist
     lab_ok = True
     if cfg["labtest"].get("auto", True) and upd.labs():
         log.step("Labortest (neue Stände auf den Labor-Systemen)")
@@ -776,7 +776,7 @@ def labtest_dialog(ctx):
         cands = sorted([e for e in d["checkmk"].values() if e.get("in_test", True) and e.get("status") != "geloescht"
                         and e["edition"] == ctx.cfg["checkmk"]["edition"]], key=lambda e: vparse(e["version"]))
         if not cands:
-            print(dim("  Keine Checkmk-Version im Test-Repo."))
+            print(dim("  Keine Checkmk-Version in Repo 1."))
             pause()
             return
         table(["Nr", "Version", "Status"], [[i, e["version"], STATUS.get(e["status"], e["status"])]
@@ -794,7 +794,7 @@ def labtest_dialog(ctx):
         if not p:
             return
         _run_logged(ctx, "labortest", lambda lg, r, a, rp, u: LabTest(u).os(p["id"]) is not False,
-                    f"Aktuellen Stand von {p['id']} im Test-Repo jetzt im Labor testen (ggf. Neustart)?")
+                    f"Aktuellen Stand von {p['id']} in Repo 1 jetzt im Labor testen (ggf. Neustart)?")
 
 
 def _edit_labtest(ctx):
@@ -945,7 +945,7 @@ def notify_menu(ctx):
             pause()
         elif k == "7":
             print(dim("  Diese Meldungen kommen sofort und unabhängig von 'nur bei Problemen'."))
-            n["new_versions"] = ask_yes("Neue Checkmk-Versionen und OS-Stände im Test-Repo melden?",
+            n["new_versions"] = ask_yes("Neue Checkmk-Versionen und OS-Stände in Repo 1 melden?",
                                         n.get("new_versions", True))
             n["test_results"] = ask_yes("Ergebnis jedes Labortests melden?", n.get("test_results", True))
             n["remind_days"] = ask_int("Erinnern, wenn eine Freigabe so viele Tage wartet (0 = nie)",
@@ -1102,7 +1102,7 @@ def archive_dialog(ctx):
         print(f"    {e['name']}  {e['size'] / 1e6:.1f} MB")
     what = ask_choice("Was tun?", [("export", "Exportieren"), ("import", "Importieren")], "export")
     if what == "export":
-        kind = ask_choice("Welches Repo?", [("freigabe", "Freigabe-Repo (Repo 2)"), ("test", "Test-Repo (Repo 1)")],
+        kind = ask_choice("Welches Repo?", [("freigabe", "Repo 2 (Freigabe)"), ("test", "Repo 1 (Test)")],
                           "freigabe")
         p = _choose_profile(rp, "Betriebssystem (Enter = alle)") if ask_yes("Nur ein Betriebssystem?", False) else None
         only = ask_yes("Nur die Checkmk-Pakete (ohne OS-Spiegel, deutlich kleiner)?", False)
@@ -1112,8 +1112,8 @@ def archive_dialog(ctx):
     else:
         path = ask("Pfad zum Archiv (.tar / .tar.gz)", validate=lambda x: None if Path(x).expanduser().is_file()
                    else "Datei nicht gefunden")
-        kind = ask_choice("Ziel", [("test", "Test-Repo (Repo 1)"),
-                                   ("freigabe", "Freigabe-Repo (Repo 2) – direkt freigeben")], "test")
+        kind = ask_choice("Ziel", [("test", "Repo 1 (Test)"),
+                                   ("freigabe", "Repo 2 (Freigabe) – direkt freigeben")], "test")
         trust = ask("Fingerabdruck des exportierenden Servers (Enter = nur eigene Schlüssel)", "", required=False)
         note = ask("Kommentar (optional)", "", required=False)
         _run_logged(ctx, "import", lambda lg, r, a, rp_, u: Importer(rp_).run(
@@ -1134,7 +1134,7 @@ def _ask_policy(label, pol, with_lab):
 
 def _edit_retention(ctx):
     ret = ctx.cfg["retention"]
-    for kind, label in (("test", "Test-Repo (Repo 1)"), ("freigabe", "Freigabe-Repo (Repo 2)")):
+    for kind, label in (("test", "Repo 1 (Test)"), ("freigabe", "Repo 2 (Freigabe)")):
         r = ret[kind]
         print(bold(f"  {label}"))
         r["checkmk_versions"] = ask_int("    Checkmk-Versionen behalten (je Edition)", int(r["checkmk_versions"]), 1, 200)
@@ -1484,9 +1484,9 @@ def releases_menu(ctx):
             archive_dialog(ctx)
 
 
-def _pick(entries, title):
+def _pick(entries, title, empty="Nichts vorhanden."):
     if not entries:
-        print(dim("  Nichts vorhanden."))
+        print(dim(f"  {empty}"))
         pause()
         return None
     header(title)
@@ -1499,7 +1499,10 @@ def _pick(entries, title):
 
 def _release_dialog(ctx, repo1):
     from .release import Releases
-    e = _pick(repo1, "Was soll freigegeben werden? (Repo 1 → Repo 2)")
+    from .release import OPEN
+    e = _pick([x for x in repo1 if x.get("status") in OPEN], "Was soll freigegeben werden? (Repo 1 → Repo 2)",
+              "Nichts freizugeben – Repo 1 ist leer. Neues kommt mit dem nächsten Repo-Sync "
+              "(täglich oder: Menü 5 → 1 → 1).")
     if not e:
         return
     tested = e.get("status") == "test_ok"
@@ -1525,7 +1528,9 @@ def _release_dialog(ctx, repo1):
 
 def _test_result_dialog(ctx, repo1):
     from .release import Releases, cmk_key
-    e = _pick(repo1, "Wofür ein Testergebnis eintragen?")
+    from .release import OPEN
+    e = _pick([x for x in repo1 if x.get("status") in OPEN], "Wofür ein Testergebnis eintragen?",
+              "Nichts zu testen – Repo 1 ist leer.")
     if not e:
         return
     good = ask_yes("Test bestanden?", True)
@@ -1542,7 +1547,7 @@ def _test_result_dialog(ctx, repo1):
 def _revoke_dialog(ctx, repo2):
     from .release import Releases
     cands = [e for e in repo2 if e["kind"] == "checkmk" or e.get("snapshot")]
-    e = _pick(cands, "Welche Freigabe zurückziehen?")
+    e = _pick(cands, "Welche Freigabe zurückziehen?", "Repo 2 ist leer – nichts zurückzuziehen.")
     if not e:
         return
     if e["kind"] == "checkmk":

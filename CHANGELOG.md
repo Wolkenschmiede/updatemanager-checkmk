@@ -1,5 +1,35 @@
 # Änderungen
 
+## 0.5.2
+
+Fehlerbehebungen nach dem ersten Einsatz von 0.5.1.
+
+- **Repo 1 zeigte nach der Umstellung noch den freigegebenen OS-Stand** (Menü f, `releases`, Weboberfläche) und bot
+  ihn unter „Freigeben“ an. Ursache: Bei leerem Repo 1 wurde der zuletzt gemerkte Stand angezeigt. Jetzt wird
+  „leer“ von „gerade nicht lesbar“ (aptly durch einen laufenden Sync belegt) unterschieden; nur im zweiten Fall
+  gilt der gemerkte Stand. Die Umstellung frischt den gemerkten Stand außerdem selbst auf.
+- Freigeben und Testergebnis bieten nur noch Offenes aus Repo 1 an; ist Repo 1 leer, steht das dort im Klartext.
+  In der Weboberfläche erscheinen die Knöpfe ebenfalls nur bei offenen Einträgen.
+- Checkliste: bei abweichender Uhrzeit ein Hinweis zur Zeitquelle statt „Verbindung testen“; fehlt Repo 1 in den
+  Paketquellen, der Weg zum erneuten Vorbereiten.
+- Menüs: nur Enter zeigt keine Meldung „Ungültige Auswahl“ mehr.
+- Vorbereitungs-Skript: Abschlusszeile nennt den Menüweg ab 0.5.1 (Menü 2 → System → 3).
+
+Aus der Gesamtprüfung:
+
+- **Sicherheit bei „Repo nicht lesbar“** (aptly z. B. durch einen parallelen Zugriff belegt): Die Freigabe leert
+  Repo 1 dann nicht, der Labortest bricht sauber ab statt Repo 1 hinterher zu leeren, und ein „erster Stand“ wird
+  nur automatisch übernommen, wenn Repo 2 für dieses Betriebssystem sicher leer ist und es noch nie eine Freigabe
+  gab – vorher konnte ein Lesefehler im ungünstigsten Fall zu einer ungetesteten Freigabe führen.
+- Einheitliche Begriffe in allen Meldungen, Menüs, Teams-Karten und Checkmk-Services: „Repo 1 (Test)“ und
+  „Repo 2 (Freigabe)“; Kanäle überall „nur Freigegebenes“ und „auch Ungetestetes“ (auch in den Dialogen zum Anlegen
+  von Kunden und Master und in der Weboberfläche).
+- Zeitplan: Wochentage deutsch („Mi 16.12. 05:30“ statt „Wed …“), unabhängig von der Spracheinstellung des Servers.
+- Labortest-Liste: OS-Stände lesbar („Ubuntu 24.04 · Stand 15.12.2026 05:30“).
+- Weboberfläche: Hinweis zum Vorbereiten nennt den aktuellen Menüweg.
+- README: Abschnitt „Erst testen, dann freigeben“ mit neuer Grafik, aktualisierte Architekturgrafik, neue Screenshots,
+  Terminal-Menü, Aktualisieren auf eine neue Version.
+
 ## 0.5.1
 
 Bedienung überarbeitet – Terminal und Weboberfläche sollen auch beim ersten Mal ohne Handbuch verständlich sein.

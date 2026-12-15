@@ -212,11 +212,13 @@ def snapshots_now(cfg, repo, busy=False):
         c = cached.get(pid) or {}
         cur = {"test": c.get("test_current"), "freigabe": c.get("current")}
         if not busy:
-            try:
-                live = {"test": repo.current_snapshot(p, TEST), "freigabe": repo.current_snapshot(p, PROD)}
-                cur = {k: live[k] or cur[k] for k in cur}
-            except Exception:
-                pass
+            for k, kind in (("test", TEST), ("freigabe", PROD)):
+                try:
+                    live = repo.published_snapshot(p, kind)
+                except Exception:
+                    live = None
+                if live is not None:            # '' = leer – nur bei "nicht lesbar" gilt der gemerkte Stand
+                    cur[k] = live or None
         res[pid] = cur
     return res
 

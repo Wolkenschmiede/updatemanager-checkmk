@@ -540,7 +540,7 @@ async function editSystem(s, isMaster, isLab) {
     field("Hostname in Checkmk", inp.checkmk_host, "für die Downtime"),
     field("SSH-Port", inp.ssh_port), field("Jumphost", inp.jumphost, "leer = Standard")];
   if (!isLab) {
-    inp.channel = h("select", {}, [["freigabe", "Freigegeben – nur aus dem Freigabe-Repo (empfohlen)"], ["sofort", "Sofort – ungetestet aus dem Test-Repo"]]
+    inp.channel = h("select", {}, [["freigabe", "nur Freigegebenes – Repo 2 (empfohlen)"], ["sofort", "auch Ungetestetes – Repo 2 + Repo 1"]]
       .map(([k, t]) => h("option", { value: k, text: t, selected: (v.channel || "freigabe") === k })));
     grid.push(h("div", { class: "wide" }, field("Update-Kanal", inp.channel, s ? "Nach einem Wechsel die Vorbereitung erneut ausführen (andere Schlüssel)." : "")));
   }
@@ -653,13 +653,13 @@ async function pageSystem(name) {
       h("dt", { text: "SSH-Port" }), h("dd", { text: s.ssh_port }),
       h("dt", { text: "Jumphost" }), h("dd", { text: s.jumphost || "Standard" }),
       h("dt", { text: "Hostname in Checkmk" }), h("dd", { text: s.checkmk_host || "– (keine Downtime)" }),
-      h("dt", { text: "Update-Kanal" }), h("dd", { text: isL ? "Labor – Test-Repo, nur beim Labortest" : s.channel === "sofort" ? "Sofort – ungetestet aus dem Test-Repo" : "Freigegeben – Freigabe-Repo" }),
+      h("dt", { text: "Update-Kanal" }), h("dd", { text: isL ? "Labor – Repo 2 + Repo 1, nur beim Labortest" : s.channel === "sofort" ? "auch Ungetestetes – Repo 2 + Repo 1" : "nur Freigegebenes – Repo 2" }),
       !isM ? h("dt", { text: "Notiz" }) : null, !isM ? h("dd", { text: s.notes || "–" }) : null)));
   const prep = h("div", { class: "panel" },
     h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "Vorbereitung" }),
       h("p", { text: "Einmalig: Service-User, sudo-Rechte, Repo-Quellen und Zeit auf dem System einrichten." }))),
     h("div", { class: "panel-body" },
-      h("p", { class: "small", text: "Skript herunterladen, auf das System kopieren und dort mit sudo bash ausführen (oder im Terminal: Menü Kunden → vorbereiten)." }),
+      h("p", { class: "small", text: "Skript herunterladen, auf das System kopieren und dort mit sudo bash ausführen (oder im Terminal: Menü 2 → System auswählen → 4 Vorbereiten)." }),
       h("a", { class: "btn", href: `/api/systems/${encodeURIComponent(s.name)}/prepare`, download: true, text: "Vorbereitungs-Skript herunterladen" })));
   const apiPanel = isL ? (s.api && s.api.url ? h("div", { class: "panel" },
     h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "REST-API der Labor-Site" }), h("p", { text: "wird nach dem Labortest geprüft" }))),
@@ -1080,7 +1080,8 @@ function repoItem(v, it, where) {
   const e = findEntry(v, it);
   const stream = isC ? "checkmk" : "os", pid = isC ? null : it.profile;
   const acts = [];
-  if (e && where === 1) {
+  const open = ["neu", "im_test", "test_ok", "test_fehler"].includes(e && e.status);
+  if (e && where === 1 && open) {
     acts.push(h("button", { class: `btn sm ${e.status === "test_ok" ? "primary" : ""}`, text: "Freigeben", onclick: () => releaseDialog(stream, e, pid) }));
     if (e.status !== "im_test") {
       acts.push(labtestBtn(stream, e, pid));

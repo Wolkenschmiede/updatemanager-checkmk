@@ -109,11 +109,11 @@ def edit_master(cfg, log=None):
                             m.get("checkmk_host", ""), required=False)
     old_ch = m.get("channel", "freigabe")
     m["channel"] = ask_choice("Update-Kanal des Masters", [
-        ("freigabe", "Freigegeben – nur freigegebene Pakete (empfohlen)"),
-        ("sofort", "Sofort – ungetestet aus dem Test-Repo (Checkmk trotzdem nie neuer als die Remote Sites)")],
+        ("freigabe", "nur Freigegebenes – Repo 2 (empfohlen)"),
+        ("sofort", "auch Ungetestetes – Repo 2 + Repo 1 (Checkmk trotzdem nie neuer als die Remote Sites)")],
         old_ch)
     if m["channel"] != old_ch:
-        print(yellow("  Kanal geändert – die Vorbereitung des Masters muss erneut laufen (Menü 2 -> Master -> 4)."))
+        print(yellow("  Kanal geändert – die Vorbereitung des Masters muss erneut laufen (Menü 2 → Master → 4)."))
     api_default = m.get("api_url") if m.get("api_url") and m.get("api_url") != old_default \
         else api_url_default(m["host"], m["site"])
     m["api_url"] = ask("REST-API-URL des Masters", api_default)
@@ -156,11 +156,11 @@ def edit_customer(cfg, c=None):
     c["jumphost"] = ask("Jumphost (leer = Standard aus SSH-Einstellungen)", c["jumphost"], required=False)
     old_ch = c.get("channel", "freigabe")
     c["channel"] = ask_choice("Update-Kanal", [
-        ("freigabe", "Freigegeben – nur getestete/freigegebene Pakete aus dem Freigabe-Repo (empfohlen)"),
-        ("sofort", "Sofort – neue Pakete ungetestet direkt aus dem Test-Repo")], old_ch)
+        ("freigabe", "nur Freigegebenes – getestete/freigegebene Pakete aus Repo 2 (empfohlen)"),
+        ("sofort", "auch Ungetestetes – Repo 2 + Repo 1, Neues kommt ungetestet ins nächste Wartungsfenster")], old_ch)
     if not new and c["channel"] != old_ch:
         print(yellow("  Kanal geändert – die Vorbereitung muss erneut laufen (andere Schlüssel). "
-                     "Menü 2 -> Kunde -> 4."))
+                     "Menü 2 → Kunde → 4."))
     c["notes"] = ask("Notiz (optional)", c.get("notes", ""), required=False)
     if new:
         c["enabled"] = True
@@ -496,10 +496,10 @@ def system_setup(cfg, log):
         if Path(kr).exists():
             run(["gpg", "--no-default-keyring", "--keyring", "trustedkeys.gpg", "--import", kr], log, quiet=True)
 
-    log.info(bold("> Signierschlüssel für das Freigabe-Repo"))
+    log.info(bold("> Signierschlüssel für Repo 2 (Freigabe)"))
     if not gpg_setup(cfg, log):
         return False
-    log.info(bold("> Signierschlüssel für das Test-Repo"))
+    log.info(bold("> Signierschlüssel für Repo 1"))
     from . import keys as _keys
     if not _keys.ensure_test_key(cfg, log):
         return False
@@ -541,9 +541,9 @@ def system_check(cfg, log):
     item(Path(expand(cfg["ssh"]["key"])).exists(), f"SSH-Schlüssel {cfg['ssh']['key']}", "Menü 5 -> 2")
     item(Path(expand(cfg["master"]["api_secret_file"])).exists(), "Automation-Secret des Masters", "Menü 2 -> Master")
     keys = [k["fpr"] for k in gpg_secret_keys()]
-    item(cfg["repo"].get("gpg_key") in keys, "Signierschlüssel Freigabe-Repo", "Einrichtung ausführen")
+    item(cfg["repo"].get("gpg_key") in keys, "Signierschlüssel Repo 2 (Freigabe)", "Einrichtung ausführen")
     item(bool(cfg["repo"].get("test_gpg_key")) and cfg["repo"]["test_gpg_key"] in keys,
-         "Signierschlüssel Test-Repo", "Einrichtung ausführen oder Repo-Sync (legt ihn an)")
+         "Signierschlüssel Repo 1 (Test)", "Einrichtung ausführen oder Repo-Sync (legt ihn an)")
     item((repo.public_dir / "repo-key.asc").exists(), "Öffentlicher Repo-Schlüssel exportiert")
     from .osprofiles import repo_probe_path
     import urllib.request
@@ -552,15 +552,15 @@ def system_check(cfg, log):
         if not path:
             item(False, f"Repo {p['id']}", "keine Repo-URLs eingetragen")
             continue
-        for label, host, port in (("Freigabe-Repo", cfg["repo"]["listen_host"], cfg["repo"]["listen_port"]),
-                                  ("Test-Repo", "127.0.0.1", cfg["repo"].get("test_listen_port", 8081))):
+        for label, host, port in (("Repo 2 (Freigabe)", cfg["repo"]["listen_host"], cfg["repo"]["listen_port"]),
+                                  ("Repo 1 (Test)", "127.0.0.1", cfg["repo"].get("test_listen_port", 8081))):
             url = f"http://{host}:{port}{path}"
             try:
                 with urllib.request.urlopen(url, timeout=5) as r:
                     item(r.status == 200, f"{label} {p['id']} per HTTP erreichbar")
             except Exception as e:
                 item(False, f"{label} {p['id']} per HTTP erreichbar ({url})",
-                     f"{e} – erst Repo synchronisieren? Test-Repo: Einrichtung erneut ausführen (nginx)")
+                     f"{e} – erst Repo synchronisieren? Repo 1: Einrichtung erneut ausführen (nginx)")
     if any(p["family"] != "apt" for p in repo.profiles()):
         for prog in ("dnf", "createrepo_c", "rpmkeys"):
             item(bool(shutil.which(prog)), f"Programm {prog} (für rpm-Spiegel und Signaturprüfung)",
@@ -750,7 +750,7 @@ dnf)
     echo "baseurl=$REPO/rpm/$PROFILE/checkmk/"; echo "enabled=1"
     echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=$RPM_KEYS file://$KEYFILE_CMK"
     if [ "$WITH_REPO1" = 1 ]; then
-      echo; echo "# Repo 1 (Test) – nur Labor und Kanal Sofort"
+      echo; echo "# Repo 1 (Test) – nur Labor und Kanal 'auch Ungetestetes'"
       for r in $REPOS; do
         echo "[umc-test-$r]"; echo "name=updatemanager-checkmk Repo 1 $PROFILE $r"
         echo "baseurl=$REPO1/rpm/$PROFILE/current/$r/"; echo "enabled=1"; echo "skip_if_unavailable=True"
@@ -808,7 +808,7 @@ if sshd -T 2>/dev/null | grep -qiE '^allowtcpforwarding (no|local)'; then
 fi
 
 echo
-echo "Fertig. Test vom Update-Server: updatemanager-checkmk -> Kunden/Master -> Verbindung testen"
+echo "Fertig. Test vom Update-Server: updatemanager-checkmk -> Menue 2 -> System -> 3 (Verbindung testen)"
 """
 
 
@@ -849,7 +849,7 @@ def prepare_script(cfg, t, log):
         log.err("Repo-Signierschlüssel fehlt – zuerst 'System einrichten' ausführen.")
         return None
     if _keys.TEST in kinds and not _keys.fpr(cfg, _keys.TEST):
-        log.err("Schlüssel des Test-Repos fehlt – zuerst einen Repo-Sync ausführen (legt ihn an).")
+        log.err("Schlüssel von Repo 1 fehlt – zuerst einen Repo-Sync ausführen (legt ihn an).")
         return None
     import base64 as _b64
     apt_ring = _b64.encodebytes(_keys.export(cfg, kinds, armor=False)).decode().strip()

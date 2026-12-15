@@ -502,8 +502,8 @@ class Updater:
             return True, f"bereits aktuell ({cur_base})"
         kind = repo_kind(t)
         if not prof or target not in self.repo.available_versions(prof, kind):
-            where = "Freigabe-Repo (Repo 2)" if kind == PROD else "Repo 1 oder Repo 2"
-            return self._fail(name, "checkmk", f"Checkmk {target} für {info['label']} nicht im {where}")
+            where = "Repo 2 (Freigabe)" if kind == PROD else "Repo 1 oder Repo 2"
+            return self._fail(name, "checkmk", f"Checkmk {target} für {info['label']} nicht in {where}")
         sig_ok, sig_msg = self.repo.verify_for_rollout(prof, ck["edition"], target, kind)
         if not sig_ok:
             return self._fail(name, "checkmk", sig_msg)
