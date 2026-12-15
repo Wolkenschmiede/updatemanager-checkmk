@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.4.5-46C8A8">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.5.2-46C8A8">
   <img alt="Python" src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white">
   <img alt="Abhängigkeiten" src="https://img.shields.io/badge/abh%C3%A4ngigkeiten-keine-46C8A8">
   <img alt="Checkmk" src="https://img.shields.io/badge/Checkmk-2.x-F0B24A">
@@ -14,6 +14,7 @@
   <a href="#warum">Warum?</a> ·
   <a href="#funktionen">Funktionen</a> ·
   <a href="#so-funktionierts">So funktioniert’s</a> ·
+  <a href="#erst-testen-dann-freigeben">Testen &amp; Freigeben</a> ·
   <a href="#weboberfläche">Weboberfläche</a> ·
   <a href="#schnellstart">Schnellstart</a> ·
   <a href="docs/HILFE.md">Handbuch</a>
@@ -24,11 +25,13 @@
 **updatemanager-checkmk** hält verteilte Checkmk-Installationen aktuell – auch dann, wenn die Remote Sites
 beim Kunden **keinen Internetzugang** haben. Ein Update-Server im NOC spiegelt die Paketquellen, lädt neue
 Checkmk-Releases und spielt Betriebssystem- und Checkmk-Updates im Wartungsfenster per SSH ein:
-**alle Remote Sites gleichzeitig, der Master zuletzt.** Auf den Zielsystemen wird nichts installiert.
+**alle Remote Sites gleichzeitig, der Master zuletzt.** Neues wird vorher auf einer Labor-VM getestet und erst
+nach der Freigabe ausgerollt. Auf den Zielsystemen wird nichts installiert.
 
 > *English:* A self-hosted update orchestrator for distributed Checkmk setups with offline satellites.
-> It mirrors OS repositories and Checkmk releases on a central server and updates OS + Checkmk on all
-> remote sites over SSH with a reverse tunnel – remote sites first, central site last. The UI and docs are in German.
+> It mirrors OS repositories and Checkmk releases on a central server, tests new releases on lab VMs, and only
+> after approval updates OS + Checkmk on all remote sites over SSH with a reverse tunnel – remote sites first,
+> central site last. The UI and docs are in German.
 
 ## Warum?
 
@@ -41,6 +44,7 @@ updatemanager-checkmk macht daraus einen automatischen, nachvollziehbaren Ablauf
 | Ohne | Mit updatemanager-checkmk |
 |---|---|
 | Pakete per Hand auf jede VM kopieren | eigenes Offline-Repo je Betriebssystem, erreichbar über den SSH-Tunnel |
+| neue Releases ungeprüft beim Kunden | erst Repo 1 + Labortest auf einer Labor-VM, zum Kunden nur Freigegebenes aus Repo 2 |
 | Reihenfolge Remote Sites → Master im Kopf behalten | fest eingebaut, Master nur wenn alle Remote Sites erfolgreich waren |
 | Backup vergessen, Rollback improvisieren | Backup vor jedem Checkmk-Update, automatischer Rollback bei Fehler |
 | Downtimes von Hand setzen | Downtimes über die REST-API, nach dem Update wieder entfernt |
@@ -54,7 +58,7 @@ updatemanager-checkmk macht daraus einen automatischen, nachvollziehbaren Ablauf
 - 🧭 **Erkennt alles selbst** – Betriebssystem, Version, Kernel, offene Updates, Checkmk-Version und Edition werden
   per SSH ermittelt. Kein Agent, keine Skripte, keine Zugangsdaten auf den Zielsystemen.
 - 📦 **Eigenes Repository je OS** – Ubuntu, Debian, RHEL/Rocky/Alma/Oracle/CentOS Stream, SLES/openSUSE.
-  Datierte Snapshots als Rückfallebene, GPG-signiert, ausgeliefert per nginx.
+  Datierte Stände als Rückfallebene, GPG-signiert, ausgeliefert per nginx.
 - 🚀 **Checkmk-Patch- und Major-Updates** – Neue Releases werden täglich erkannt, anhand der GPG-Signatur von Checkmk geprüft und ins Repo geladen.
 - 🧪 **Repo 1 (Test) und Repo 2 (Freigabe)** – Neue Pakete landen in Repo 1; zu den Kunden kommt nur, was in Repo 2 liegt (freigegeben von Hand oder automatisch nach Labortest bzw. Wartezeit), signiert mit eigenem Freigabe-Schlüssel. Was freigegeben ist, verschwindet aus Repo 1.
 - 📦 **Export und Import** – Repos als tar/tar.gz mit signiertem Manifest sichern oder auf einen anderen Update-Server übertragen; beim Import wird jede Signatur erneut geprüft.
@@ -109,6 +113,25 @@ Ohne Lauf kein Tunnel, ohne Tunnel keine Pakete: Updates kommen nur aus dem gest
 | Edition weicht ab | blockiert, Meldung |
 | Vorprüfung fehlgeschlagen | überspringen, Bericht |
 
+## Erst testen, dann freigeben
+
+<p align="center">
+  <img src="docs/img/freigabe.svg" alt="Freigabe-Ablauf: Repo-Sync, Repo 1, Labortest, Freigabe, Repo 2, Wartungsfenster" width="100%">
+</p>
+
+| | Repo 1 · Test | Repo 2 · Freigabe |
+|---|---|---|
+| Inhalt | nur Neues, noch nicht Freigegebenes | alle freigegebenen Checkmk-Versionen und OS-Stände |
+| bekommen | Labor-VMs und Systeme im Kanal „auch Ungetestetes“ | alle Kunden und der Master |
+| signiert mit | Test-Schlüssel | Freigabe-Schlüssel – nur dem vertrauen die Kunden |
+
+- **Labortest:** Direkt nach dem Repo-Sync spielt der Update-Server das Neue auf den Labor-VMs ein – genau wie im
+  Wartungsfenster, vorher auf den Stand der Kunden zurückgesetzt – und prüft danach Dienste, Version und Weboberfläche.
+- **Freigabe:** von Hand (Menü `f`, Weboberfläche, `updatemanager-checkmk release …`) oder automatisch nach Regeln,
+  z. B. „Betriebssysteme nach bestandenem Labortest + 1 Tag Wartezeit, Checkmk nur von Hand“. Freigegeben wird genau
+  die getestete Datei (SHA256), mit signiertem Protokoll. Danach verschwindet sie aus Repo 1.
+- **Zurückziehen** setzt Repo 2 auf den vorherigen Stand zurück.
+
 ## Weboberfläche
 
 Die Weboberfläche ist optional (`updatemanager-checkmk web on`), läuft standardmäßig nur auf `127.0.0.1:8470`
@@ -116,28 +139,46 @@ und wird per SSH-Tunnel geöffnet. Sie kann alles, was das Terminal-Menü kann �
 Hell und dunkel, mit eigenen Benutzern.
 
 <p align="center">
-  <img src="docs/img/screen-dashboard-dark.png" alt="Übersicht: Master oben, Kunden darunter, Versionen und offene Updates" width="100%">
+  <img src="docs/img/screen-dashboard-dark.png" alt="Übersicht: Wartet auf dich, Master oben, Kunden darunter, Versionen und offene Updates" width="100%">
 </p>
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/screen-repo-dark.png" alt="Repository-Ansicht"><br><sub><b>Repository &amp; Spiegel</b> – Checkmk-Pakete je Betriebssystem, automatische Bereinigung</sub></td>
-    <td width="50%"><img src="docs/img/screen-lauf-live-dark.png" alt="Lauf mit Live-Ausgabe"><br><sub><b>Läufe live</b> – Ausgabe in Echtzeit, Abbrechen jederzeit möglich</sub></td>
+    <td width="50%"><img src="docs/img/screen-freigaben-dark.png" alt="Freigaben: Repo 1 und Repo 2 untereinander"><br><sub><b>Freigaben</b> – Repo 1 und Repo 2 untereinander, Labortest, Freigeben per Klick</sub></td>
+    <td width="50%"><img src="docs/img/screen-systeme-dark.png" alt="Systeme: Master, Kunden und Labor-Systeme"><br><sub><b>Systeme</b> – Master, Kunden und Labor-Systeme in einer Liste</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/img/screen-system-dark.png" alt="Detailansicht eines Systems"><br><sub><b>System</b> – Verbindung, Remote Site, VM und letzte Ergebnisse</sub></td>
+    <td width="50%"><img src="docs/img/screen-regeln-light.png" alt="Regeln für die Freigabe mit Voreinstellungen"><br><sub><b>Regeln</b> – Voreinstellungen oder jede Regel einzeln</sub></td>
     <td width="50%"><img src="docs/img/screen-zeitplan-light.png" alt="Zeitplan"><br><sub><b>Zeitplan</b> – Wartungsfenster und Repo-Sync, gilt sofort</sub></td>
   </tr>
 </table>
 
 <details>
-<summary><b>Hell-Modus und Anmeldung</b></summary>
+<summary><b>Weitere Ansichten: Hell-Modus, System, Labor, Anmeldung</b></summary>
 <br>
 <img src="docs/img/screen-dashboard-light.png" alt="Übersicht im hellen Modus" width="100%">
+<img src="docs/img/screen-system-dark.png" alt="Detailansicht eines Kunden" width="100%">
+<img src="docs/img/screen-labor-dark.png" alt="Labor-Systeme und letzte Labortests" width="100%">
 <img src="docs/img/screen-login-dark.png" alt="Anmeldung" width="100%">
 </details>
 
 > Die Screenshots stammen aus einer Testumgebung mit erfundenen Systemen und Adressen aus den Dokumentationsnetzen.
+
+**Im Terminal** ist das Menü nach denselben Aufgaben geordnet – oben steht immer, was auf dich wartet:
+
+```
+  Wartet auf dich:
+    ▲ Rocky Linux 9 – Stand 15.12.2026 05:32 prüfen und freigeben  → Menü f
+  Nächstes Wartungsfenster: Mo 21.12. 09:00–12:00 · 1 System(e) mit OS-Updates
+
+  1) Übersicht       Systeme, Repos, was als Nächstes passiert
+  f) Freigaben       Repo 1 (Test) → Repo 2 (Freigabe)
+  2) Systeme         Kunden, Master und Labor-Systeme
+  3) Updates jetzt   Vorprüfung, OS-/Checkmk-Update, Wartungslauf
+  4) Zeitplan        Wartungsfenster und täglicher Repo-Sync
+  5) Einstellungen   Repository, SSH, Benachrichtigungen, Weboberfläche, Update-Server
+  6) Logs            Protokolle aller Läufe
+```
 
 ## Schnellstart
 
@@ -183,6 +224,15 @@ und per `updatemanager-checkmk checklist`.
 | Master ändern | `2 → Master → 1` |
 | Was fehlt noch? | `e` |
 
+**Auf eine neue Version aktualisieren** – Einstellungen, Logs, Zustand und Repo bleiben erhalten:
+
+```bash
+cd updatemanager-checkmk && git pull && ./install.sh
+```
+
+Ohne Git: das ZIP von GitHub herunterladen, entpacken und darin `bash install.sh` ausführen. Was sich geändert hat,
+steht im [CHANGELOG](CHANGELOG.md).
+
 Alle Befehle: `updatemanager-checkmk -h` · Handbuch: `updatemanager-checkmk --help` bzw. [docs/HILFE.md](docs/HILFE.md).
 
 ## Sicherheit
@@ -201,6 +251,8 @@ Sicherheitslücke gefunden? Siehe [SECURITY.md](SECURITY.md).
 ## Stand und Grenzen
 
 - Im Labor durchgespielt: Ubuntu 24.04, Checkmk 2.5 Community – Repo-Sync, OS- und Patch-Updates im Zeitplan, Labormodus, Teams.
+- Repo 1/Repo 2 mit Labortest und Freigaben ist neu (0.5.x): mit Tests gegen echtes aptly/createrepo_c abgedeckt,
+  die Labor-VM läuft im Testaufbau – Erfahrungen aus dem Betrieb folgen.
 - Debian, die EL-Familie und SUSE sind eingebaut, aber noch nicht an echten Systemen geprüft.
 - OS-Release-Upgrades (z. B. Ubuntu 22.04 → 24.04) bleiben manuell; das Programm meldet, wenn sie nötig werden.
 - Download-Pfade für kommerzielle Editionen sind noch nicht mit echten Zugangsdaten geprüft.

@@ -17,7 +17,7 @@ Import (repo-import)
      ausdruecklich angegebener Fingerabdruck), Pruefsummen
   3. Checkmk-Pakete: SHA256 laut Manifest UND Herstellersignatur von Checkmk (wie jeder Download)
   4. OS-Staende: apt – signierte Release-Datei, Packages-Pruefsumme, SHA256 jedes Pakets; rpm – Signatur der
-     repomd.xml und Herstellersignatur jedes Pakets. Danach als neuer Stand ins Test-Repo
+     repomd.xml und Herstellersignatur jedes Pakets. Danach als neuer Stand in Repo 1
   Ziel 'freigabe' (nur fuer Exporte des Freigabe-Repos): danach direkt freigeben (manuell, ohne Labortest).
 """
 import bz2
@@ -417,7 +417,7 @@ class Importer:
         self.log.ok(f"Manifest signiert von {fpr}")
         m = json.loads((top / "manifest.json").read_text())
         if target == PROD and m.get("repo") != PROD:
-            self.log.err("Ein Export des Test-Repos kann nur ins Test-Repo importiert werden")
+            self.log.err("Ein Export von Repo 1 kann nur wieder in Repo 1 importiert werden")
             return False
         sfpr, why = verify_signature(self.cfg, top / "SHA256SUMS.asc", top / "SHA256SUMS", key_files, extra)
         if sfpr != fpr:
@@ -546,5 +546,5 @@ class Importer:
         self.repo.new_os.append((p["id"], snap))
         register_os(self.repo, p["id"], snap)
         self.repo.remember_snapshots()
-        self.log.ok(f"  {p['id']}: Stand {snap} im Test-Repo")
+        self.log.ok(f"  {p['id']}: Stand {snap} in Repo 1")
         return snap

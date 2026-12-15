@@ -15,6 +15,21 @@ Fehlerbehebungen nach dem ersten Einsatz von 0.5.1.
 - Menüs: nur Enter zeigt keine Meldung „Ungültige Auswahl“ mehr.
 - Vorbereitungs-Skript: Abschlusszeile nennt den Menüweg ab 0.5.1 (Menü 2 → System → 3).
 
+Aus der Gesamtprüfung:
+
+- **Sicherheit bei „Repo nicht lesbar“** (aptly z. B. durch einen parallelen Zugriff belegt): Die Freigabe leert
+  Repo 1 dann nicht, der Labortest bricht sauber ab statt Repo 1 hinterher zu leeren, und ein „erster Stand“ wird
+  nur automatisch übernommen, wenn Repo 2 für dieses Betriebssystem sicher leer ist und es noch nie eine Freigabe
+  gab – vorher konnte ein Lesefehler im ungünstigsten Fall zu einer ungetesteten Freigabe führen.
+- Einheitliche Begriffe in allen Meldungen, Menüs, Teams-Karten und Checkmk-Services: „Repo 1 (Test)“ und
+  „Repo 2 (Freigabe)“; Kanäle überall „nur Freigegebenes“ und „auch Ungetestetes“ (auch in den Dialogen zum Anlegen
+  von Kunden und Master und in der Weboberfläche).
+- Zeitplan: Wochentage deutsch („Mi 16.12. 05:30“ statt „Wed …“), unabhängig von der Spracheinstellung des Servers.
+- Labortest-Liste: OS-Stände lesbar („Ubuntu 24.04 · Stand 15.12.2026 05:30“).
+- Weboberfläche: Hinweis zum Vorbereiten nennt den aktuellen Menüweg.
+- README: Abschnitt „Erst testen, dann freigeben“ mit neuer Grafik, aktualisierte Architekturgrafik, neue Screenshots,
+  Terminal-Menü, Aktualisieren auf eine neue Version.
+
 ## 0.5.1
 
 Bedienung überarbeitet – Terminal und Weboberfläche sollen auch beim ersten Mal ohne Handbuch verständlich sein.

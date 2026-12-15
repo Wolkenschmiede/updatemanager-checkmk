@@ -4,7 +4,7 @@ Labor-Systeme sind VMs wie die Kunden (Menü 2 -> l). Sie bekommen alles aus dem
 Wartungsfenster aktualisiert, sondern nur hier.
 
 Checkmk-Version V
-  1. Labor-Systeme mit Site, für deren Betriebssystem V im Test-Repo liegt
+  1. Labor-Systeme mit Site, für deren Betriebssystem V in Repo 1 liegt
   2. Ausgangsstand herstellen = Produktivstand (neueste freigegebene Version des Zweigs bzw. Version des
      Masters): neuere Labor-Site zurücksetzen (Backup -> omd restore), ältere erst auf den Produktivstand
      bringen. Vom Produktivstand bleibt ein Basis-Backup im Labor (~/updatemanager-backups/basis/).
@@ -14,7 +14,7 @@ Checkmk-Version V
      optional REST-API der Labor-Site
 OS-Stand S
   1. Labor-Systeme mit diesem Betriebssystem
-  2. S im Test-Repo veröffentlichen, falls es nicht der aktuelle Stand ist (danach zurück)
+  2. S in Repo 1 veröffentlichen, falls es nicht der aktuelle Stand ist (danach zurück)
   3. OS-Update genau wie im Wartungsfenster (mit Neustart), danach: keine offenen Updates, Site läuft,
      Weboberfläche antwortet
 Ergebnis: release.set_test -> 'test_ok' / 'test_fehler'; konnte nicht getestet werden (Labor nicht erreichbar,
@@ -116,7 +116,7 @@ class LabTest:
         e = data()["checkmk"].get(key)
         title = f"Checkmk {ver}"
         if not e or e.get("status") == "geloescht":
-            self.log.err(f"Labortest: Checkmk {ver} ({ed}) ist nicht im Test-Repo")
+            self.log.err(f"Labortest: Checkmk {ver} ({ed}) ist nicht in Repo 1")
             return None
         self.log.step(f"Labortest Checkmk {ver} ({ed})")
         labs, down = self._labs(need_site=True)
@@ -205,10 +205,14 @@ class LabTest:
         if not p:
             self.log.err(f"Labortest: unbekanntes Betriebssystem-Profil {pid}")
             return None
-        cur_test = self.repo.current_snapshot(p, TEST)
+        cur_test = self.repo.published_snapshot(p, TEST)
+        if cur_test is None:
+            self.log.err(f"Labortest: Repo 1 von {pid} gerade nicht lesbar (aptly belegt?) – später erneut versuchen")
+            return None
+        cur_test = cur_test or None
         snap = snap or cur_test
         if not snap or snap not in self.repo.snapshots(p, TEST):
-            self.log.err(f"Labortest: {pid} hat keinen Stand {snap or ''} im Test-Repo")
+            self.log.err(f"Labortest: {pid} hat keinen Stand {snap or ''} in Repo 1")
             return None
         e = data()["os"].get(pid, {}).get(snap)
         if not e:
@@ -230,7 +234,7 @@ class LabTest:
         rows = []
         try:
             if switched:
-                self.log.info(f"{pid}: Stand {snap} für den Test im Test-Repo veröffentlichen")
+                self.log.info(f"{pid}: Stand {snap} für den Test in Repo 1 veröffentlichen")
                 if not self.repo.publish_os(p, snap, TEST):
                     rows = [{"name": t["name"], "ok": None, "msg": "Stand nicht veröffentlichbar"} for t, _ in labs]
                     return self._finish(pid, snap, title, rows, down, notify)
@@ -349,7 +353,7 @@ class LabTest:
         self.rel.set_test(stream, key, False, aborted=True, by="labortest", comment=reason)
         if notify and last != reason:
             self._send(f"Labortest nicht möglich: {title}", "warn",
-                       [reason, "Der Stand bleibt im Test-Repo; der Labortest wird beim nächsten Repo-Sync "
+                       [reason, "Der Stand bleibt in Repo 1; der Labortest wird beim nächsten Repo-Sync "
                                 "erneut versucht (oder Menü f → 2)."])
 
     def _notify(self, stream, key, title, ok, rows):
@@ -441,17 +445,19 @@ def overview(cfg):
     return res
 
 
-def last_tests(limit=10):
+def last_tests(limit=10, cfg=None):
     """Letzte Labortests (neueste zuerst) aus den Freigabe-Daten."""
     d = data()
     rows = []
     for e in d["checkmk"].values():
         if e.get("test"):
             rows.append({"what": f"Checkmk {e['version']}", **e["test"]})
+    from .release import fmt_snapshot
     for pid, lst in d["os"].items():
+        label = (cfg["os_profiles"].get(pid) or {}).get("label", pid) if cfg else pid
         for s, e in lst.items():
             if e.get("test"):
-                rows.append({"what": f"{pid} {s}", **e["test"]})
+                rows.append({"what": f"{label} · Stand {fmt_snapshot(s)}", **e["test"]})
     rows.sort(key=lambda r: r.get("time", ""), reverse=True)
     return rows[:limit]
 

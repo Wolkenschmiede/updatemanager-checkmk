@@ -111,6 +111,9 @@ class FakeRepo:
     def current_snapshot(self, p, kind=PROD):
         return self.cur.get(kind)
 
+    def published_snapshot(self, p, kind=PROD):
+        return self.cur.get(kind) or ""
+
     def snapshots(self, p, kind=TEST):
         return ["pub-ubuntu-noble-20261201-050000", "pub-ubuntu-noble-20261202-050000"]
 
@@ -420,7 +423,7 @@ class NotifyTest(unittest.TestCase):
         self.assertTrue(notify.announce_new(self.cfg, Log(echo=False), repo))
         title, level, lines = self.sent[0][:3]
         text = "\n".join(lines)
-        self.assertEqual((title, level), ("Neu im Test-Repo", "warn"))
+        self.assertEqual((title, level), ("Neu in Repo 1", "warn"))
         self.assertIn("**Checkmk 2.5.0p2** (community, Patch) – betrifft: kunde_a, kunde_rocky, zentrale", text)
         self.assertIn("**neue Major-Version**", text)
         self.assertIn("nicht verfügbar für: kunde_rocky (Rocky Linux 8)", text)

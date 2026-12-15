@@ -261,7 +261,7 @@ def _release_args(cfg, body):
         args += [str(f), "--repo", repo_kind]
         if profile(False):
             args += ["--profile", profile(False)]
-        title += f" {f.name} -> " + ("Freigabe-Repo" if repo_kind == "freigabe" else "Test-Repo")
+        title += f" {f.name} -> " + ("Repo 2" if repo_kind == "freigabe" else "Repo 1")
         cleanup.append(str(f))
     elif cmd == "repo-export":
         repo_kind = "test" if body.get("repo") == "test" else "freigabe"
@@ -270,7 +270,7 @@ def _release_args(cfg, body):
             args += ["--profile", profile(False)]
         if body.get("only_checkmk"):
             args.append("--nur-checkmk")
-        title += " " + ("Test-Repo" if repo_kind == "test" else "Freigabe-Repo") + \
+        title += " " + ("Repo 1" if repo_kind == "test" else "Repo 2") + \
             (f" ({profile(False)})" if profile(False) else "") + (" nur Checkmk" if body.get("only_checkmk") else "")
     elif cmd == "repo-import":
         f = _upload_path(cfg, body.get("upload"))
@@ -281,7 +281,7 @@ def _release_args(cfg, body):
             if not _V_FPR.match(fp) or len(fp) != 40:
                 raise ValueError("Fingerabdruck: 40 Hex-Zeichen")
             args += ["--schluessel", fp.upper()]
-        title += f" {f.name} -> " + ("Freigabe-Repo" if repo_kind == "freigabe" else "Test-Repo")
+        title += f" {f.name} -> " + ("Repo 2" if repo_kind == "freigabe" else "Repo 1")
         cleanup.append(str(f))
     if comment and cmd in ("release", "revoke", "test-result", "checkmk-import", "repo-import"):
         args += ["--kommentar", comment]
@@ -580,7 +580,7 @@ def _safe_next_run(cfg):
 
 
 def _releases_open():
-    """Anzahl Stände im Test-Repo, die auf einen Test oder eine Freigabe warten."""
+    """Anzahl Stände in Repo 1, die auf einen Test oder eine Freigabe warten."""
     try:
         from .release import data
         d = data()
@@ -774,7 +774,7 @@ def releases_view(cfg, busy=False):
         "rules": {"release": cfg["release"], "retention": cfg["retention"], "labtest": cfg["labtest"],
                   "notify": {k: n.get(k) for k in ("new_versions", "test_results", "remind_days", "os_major")},
                   "os_latest": dict(OS_LATEST, **(n.get("os_latest") or {})), "lab_checkmk": lab_cmk},
-        "labs": lab_overview(cfg), "tests": last_tests(10),
+        "labs": lab_overview(cfg), "tests": last_tests(10, cfg),
         "exports": archive.list_exports(repo),
         "profiles": [{"id": pid, "label": p.get("label", pid), "family": p["family"]}
                      for pid, p in cfg["os_profiles"].items()],

@@ -159,7 +159,7 @@ def cmk_audience(cfg, entry, inv=None):
 
 
 def announce_new(cfg, log, repo, dry_run=False):
-    """Neue Checkmk-Versionen und OS-Stände im Test-Repo sofort melden (notify.new_versions)."""
+    """Neue Checkmk-Versionen und OS-Stände in Repo 1 sofort melden (notify.new_versions)."""
     if not (repo.new_checkmk or repo.new_os) or not cfg["notify"].get("new_versions", True):
         return False
     nt = Notifier(cfg, log, dry_run)
@@ -205,7 +205,7 @@ def announce_new(cfg, log, repo, dry_run=False):
                      + next_step(cfg, pid, e, rel.has_lab(pid)))
     if not lines:
         return False
-    sent, err = nt.send("Neu im Test-Repo", "warn" if major else "ok", lines)
+    sent, err = nt.send("Neu in Repo 1", "warn" if major else "ok", lines)
     if not sent:
         log.warn(f"Teams-Benachrichtigung fehlgeschlagen: {err}")
     return sent
@@ -417,7 +417,7 @@ def _releases_service(cfg, st):
     n_new = sum(1 for _, e in entries if e.get("status") == "neu")
     n_ok = sum(1 for _, e in entries if e.get("status") == "test_ok")
     perf = f"neu={n_new}|test_ok={n_ok}|test_fehler={len(fail)}|wartet={len(wait)}"
-    txt = f"Test-Repo: {n_new} neu, {n_ok} Test bestanden, {len(fail)} Test fehlgeschlagen"
+    txt = f"Repo 1: {n_new} neu, {n_ok} Test bestanden, {len(fail)} Test fehlgeschlagen"
     if fail:
         return _svc(1, "Updatemanager Freigaben", f"{txt} – Labortest FEHLGESCHLAGEN: {', '.join(fail)}", perf)
     if wait:

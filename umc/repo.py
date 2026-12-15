@@ -58,7 +58,7 @@ class Repo:
         self._index_cache = {}
         self.read_timeout = None        # Weboberflaeche: lesende aptly-Aufrufe begrenzen
         self.sig_failures = []          # abgelehnte Pakete dieses Laufs (fuer die Meldung)
-        self.new_os = []                # neue Staende im Test-Repo: [(profil, stand)]
+        self.new_os = []                # neue Staende in Repo 1: [(profil, stand)]
         self.new_checkmk = []           # neu geladene Checkmk-Versionen: [(edition, version)]
         self._sig_memo = {}             # (pfad, groesse, mtime) -> (ok, info), nur innerhalb eines Laufs
         self._sig_lock = threading.Lock()
@@ -296,7 +296,7 @@ class Repo:
         self.new_os.append((p["id"], merged))
         from .release import register_os
         register_os(self, p["id"], merged)
-        self.log.ok(f"{p['id']}: neuer Stand im Test-Repo ({merged})")
+        self.log.ok(f"{p['id']}: neuer Stand in Repo 1 ({merged})")
         return True
 
     def published(self):
@@ -423,18 +423,18 @@ class Repo:
             dest = self.pub(PROD) / "rpm" / p["id"] / "snapshots" / snap
             if not dest.exists():
                 if not src.exists():
-                    self.log.err(f"{p['id']}: Stand {snap} gibt es nicht im Test-Repo")
+                    self.log.err(f"{p['id']}: Stand {snap} gibt es nicht in Repo 1")
                     return False
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 if run(["cp", "-al", str(src), str(dest)], self.log)[0]:
-                    self.log.err("Stand konnte nicht ins Freigabe-Repo kopiert werden")
+                    self.log.err("Stand konnte nicht in Repo 2 kopiert werden")
                     return False
                 self._sign_repomd(dest, PROD)
         return self._rpm_switch(p, snap, kind)
 
     def rollback(self, p, snap):
         """Freigabe-Repo auf einen früheren Stand setzen."""
-        self.log.info(f"{p['id']}: veröffentliche Stand {snap} im Freigabe-Repo")
+        self.log.info(f"{p['id']}: veröffentliche Stand {snap} in Repo 2")
         ok = self.publish_os(p, snap, PROD)
         self.remember_snapshots()
         return ok
@@ -551,7 +551,7 @@ class Repo:
         self.new_os.append((p["id"], ts))
         from .release import register_os
         register_os(self, p["id"], ts)
-        self.log.ok(f"{p['id']}: neuer Stand im Test-Repo ({ts})")
+        self.log.ok(f"{p['id']}: neuer Stand in Repo 1 ({ts})")
         return True
 
     def verify_rpm_mirror(self, p, dirs, full=False, cache_name=None):
@@ -849,7 +849,7 @@ class Repo:
             if self.dry:
                 return True, ""
             return False, (f"check-mk-{edition}-{ver} ist für {p['id']} nicht im "
-                           f"{'Freigabe-Repo (Repo 2)' if kind == PROD else 'Test-Repo (Repo 1) oder Freigabe-Repo'}")
+                           f"{'Repo 2 (Freigabe)' if kind == PROD else 'Repo 1 oder Repo 2'}")
         for f in files:
             res = self._verify_or_none(f, f.name)
             if res is None:
@@ -866,7 +866,7 @@ class Repo:
 
     def import_checkmk(self, path, profile_id=None, target=TEST, comment=""):
         """Ein Checkmk-Paket von Hand aufnehmen (z. B. vom Kundenportal geladen) – nur mit gültiger Signatur.
-        target=TEST: ins Test-Repo. target=PROD: selbst getestet -> zusätzlich direkt freigeben (Freigabe-Repo)."""
+        target=TEST: in Repo 1. target=PROD: selbst getestet -> zusätzlich direkt freigeben (Freigabe-Repo)."""
         src = Path(path)
         if not src.is_file():
             self.log.err(f"Datei nicht gefunden: {src}")
@@ -910,7 +910,7 @@ class Repo:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(part, dest)
             if self.add_package(p, dest):
-                self.log.ok(f"  {name} für {p['id']} im Test-Repo veröffentlicht")
+                self.log.ok(f"  {name} für {p['id']} in Repo 1 veröffentlicht")
             else:
                 good = False
         part.unlink(missing_ok=True)
@@ -1340,7 +1340,7 @@ class Repo:
             if self.dry:
                 res[p["id"]] = "ok"
             elif path and self.add_package(p, path):
-                self.log.ok(f"  {ver} für {p['id']} im Test-Repo veröffentlicht")
+                self.log.ok(f"  {ver} für {p['id']} in Repo 1 veröffentlicht")
                 res[p["id"]] = "ok"
             else:
                 res[p["id"]] = "fehler"

@@ -1,13 +1,13 @@
-"""Test-Repo (Repo 1) und Freigabe-Repo (Repo 2): Stände, Freigaben, automatische Freigabe, Aufbewahrung.
+"""Repo 1 (Test) und Repo 2 (Freigabe): Stände, Freigaben, automatische Freigabe, Aufbewahrung.
 
 Ablauf
-  1. Der tägliche Sync lädt neue Checkmk-Versionen und OS-Stände ins Test-Repo (Herstellersignatur geprüft)
+  1. Der tägliche Sync lädt neue Checkmk-Versionen und OS-Stände in Repo 1 (Herstellersignatur geprüft)
      und legt dafür einen Eintrag an (Status 'neu').
   2. Labortest (manuell oder automatisch) setzt 'test_ok' bzw. 'test_fehler'.
   3. Freigabe – manuell oder automatisch nach den Regeln in config 'release' – prüft die Datei erneut
-     (Signatur des Herstellers, SHA256 = getestete Datei), nimmt sie ins Freigabe-Repo auf, signiert mit dem
+     (Signatur des Herstellers, SHA256 = getestete Datei), nimmt sie in Repo 2 auf, signiert mit dem
      Freigabe-Schlüssel und schreibt ein signiertes Freigabe-Protokoll nach <repo>/freigaben/.
-  4. Kunden im Kanal 'freigabe' bekommen im Wartungsfenster nur, was im Freigabe-Repo liegt.
+  4. Kunden im Kanal 'freigabe' bekommen im Wartungsfenster nur, was in Repo 2 liegt.
 
 Zustand: state.json -> "freigaben"
   checkmk: {"<edition>:<version>": {edition, version, found, status, major, files: {profil: {name, sha256}},
@@ -29,7 +29,7 @@ from .keys import PROD, TEST
 STATUS = {
     "neu": "neu in Repo 1", "im_test": "im Labortest", "test_ok": "Test bestanden",
     "test_fehler": "Test fehlgeschlagen", "freigegeben": "freigegeben", "zurueckgezogen": "zurückgezogen",
-    "ersetzt": "durch neueren Stand ersetzt", "archiviert": "aus dem Freigabe-Repo entfernt (Aufbewahrung)",
+    "ersetzt": "durch neueren Stand ersetzt", "archiviert": "aus Repo 2 entfernt (Aufbewahrung)",
     "geloescht": "gelöscht",
 }
 OPEN = ("neu", "im_test", "test_ok", "test_fehler")
@@ -90,7 +90,7 @@ def cmk_key(edition, ver):
 
 
 def released_set(pid):
-    """{(edition, version)} im Freigabe-Repo für ein Betriebssystem."""
+    """{(edition, version)} in Repo 2 für ein Betriebssystem."""
     res = set()
     for e in data()["checkmk"].values():
         if e.get("status") == "freigegeben" and (not e.get("files") or pid in e["files"]):
@@ -107,13 +107,13 @@ def in_repo1(edition, ver):
 
 
 def test_removed(pid):
-    """{(edition, version)}, die nach der Aufbewahrung nicht mehr ins Test-Repo gehören."""
+    """{(edition, version)}, die nach der Aufbewahrung nicht mehr in Repo 1 gehören."""
     return {(e["edition"], e["version"]) for e in data()["checkmk"].values() if e.get("in_test") is False}
 
 
 def production_versions(cfg, edition):
     """Produktivstand: je Zweig die neueste freigegebene Version (und die Version des Masters).
-    Bleibt auch im Test-Repo, damit das Labor vor einem Test darauf zurückgesetzt werden kann."""
+    Bleibt auch in Repo 1, damit das Labor vor einem Test darauf zurückgesetzt werden kann."""
     best = {}
     for e in data()["checkmk"].values():
         if e["edition"] == edition and e.get("status") == "freigegeben":
@@ -148,7 +148,7 @@ def _branch(v):
 
 # ================================================================ neue Staende registrieren (Sync)
 def register_checkmk(repo, edition, ver, p, path):
-    """Neue Checkmk-Datei im Test-Repo festhalten (je Version ein Eintrag, Dateien je Betriebssystem)."""
+    """Neue Checkmk-Datei in Repo 1 festhalten (je Version ein Eintrag, Dateien je Betriebssystem)."""
     if repo.dry:
         return
     digest = sha256(path)
@@ -170,7 +170,7 @@ def register_checkmk(repo, edition, ver, p, path):
                                 "comment": "Version des Masters"}
                 _hist(e, "freigegeben", "läuft bereits auf dem Master", "automatisch")
             else:
-                _hist(e, "neu", f"im Test-Repo ({p['id']})", "sync")
+                _hist(e, "neu", f"in Repo 1 ({p['id']})", "sync")
                 fresh.append(k)
             d["checkmk"][k] = e
         old = (e["files"].get(p["id"]) or {}).get("sha256")
@@ -179,7 +179,7 @@ def register_checkmk(repo, edition, ver, p, path):
         e["files"][p["id"]] = {"name": path.name, "sha256": digest}
         if e["status"] == "geloescht":          # frueher aufgeraeumt, jetzt erneut geladen
             e["status"], e["in_test"] = "neu", True
-            _hist(e, "neu", f"erneut im Test-Repo ({p['id']})", "sync")
+            _hist(e, "neu", f"erneut in Repo 1 ({p['id']})", "sync")
         if e.get("in_test") is False:          # bewusst erneut geladen (z. B. fuer das Labor)
             e["in_test"] = True
     _update(fn)
@@ -188,7 +188,7 @@ def register_checkmk(repo, edition, ver, p, path):
 
 
 def register_os(repo, pid, snap):
-    """Neuen OS-Stand im Test-Repo festhalten (mit Zusammenfassung der Änderungen zum Freigabe-Repo)."""
+    """Neuen OS-Stand in Repo 1 festhalten (mit Zusammenfassung der Änderungen zum Freigabe-Repo)."""
     if repo.dry:
         return
     p = repo.profile(pid)
@@ -200,11 +200,11 @@ def register_os(repo, pid, snap):
         if snap not in lst:
             e = {"profile": pid, "snapshot": snap, "found": _iso(), "status": "neu", "summary": summary,
                  "in_test": True, "test": None, "release": None}
-            _hist(e, "neu", "im Test-Repo", "sync")
+            _hist(e, "neu", "in Repo 1", "sync")
             for s2, y in lst.items():      # aeltere, nie getestete Staende sind damit ueberholt
                 if y.get("status") == "neu":
                     y["status"] = "ersetzt"
-                    _hist(y, "ersetzt", f"neuerer Stand {snap} im Test-Repo", "sync")
+                    _hist(y, "ersetzt", f"neuerer Stand {snap} in Repo 1", "sync")
             lst[snap] = e
     _update(fn)
 
@@ -327,7 +327,7 @@ class Releases:
 
     # ------------------------------------------------------------ Hilfen
     def _protocol(self, name, entry):
-        """Signiertes Freigabe-Protokoll ins Freigabe-Repo schreiben (freigaben/<name>.json + .asc)."""
+        """Signiertes Freigabe-Protokoll in Repo 2 schreiben (freigaben/<name>.json + .asc)."""
         if self.dry:
             return None
         d = self.repo.pub(PROD) / "freigaben"
@@ -358,7 +358,7 @@ class Releases:
         k = cmk_key(edition, ver)
         e = data()["checkmk"].get(k)
         if not e:
-            self.log.err(f"Checkmk {ver} ({edition}) ist nicht im Test-Repo")
+            self.log.err(f"Checkmk {ver} ({edition}) ist nicht in Repo 1")
             return False
         if e["status"] == "freigegeben":
             self.log.info(f"Checkmk {ver} ({edition}) ist bereits freigegeben")
@@ -397,7 +397,7 @@ class Releases:
                 return False
             self.log.ok(f"  {p['id']}: {f.name} – Signatur von Checkmk gültig, Datei = getestete Datei")
         if self.dry:
-            self.log.info(dim(f"[DRY-RUN] Checkmk {ver} ins Freigabe-Repo aufnehmen"))
+            self.log.info(dim(f"[DRY-RUN] Checkmk {ver} in Repo 2 aufnehmen"))
             return True
         rel = {"time": _iso(), "by": by or who(), "mode": mode, "comment": comment,
                "test": e.get("test"), "tested": tested}
@@ -415,10 +415,10 @@ class Releases:
         self.log.ok(f"Checkmk {ver} ({edition}) freigegeben: jetzt in Repo 2, aus Repo 1 entfernt – kommt im nächsten "
                     "Wartungsfenster zu den Kunden")
         self._notify(f"Freigegeben: Checkmk {ver}", [
-            f"**Checkmk {ver}** ({edition}) liegt jetzt im Freigabe-Repo.",
+            f"**Checkmk {ver}** ({edition}) liegt jetzt in Repo 2.",
             f"Freigabe: {MODES.get(mode, mode)} durch {rel['by']}" + (f" – {comment}" if comment else ""),
             "Test: " + ("bestanden" if tested else "ohne Labortest"),
-            "Wird im nächsten Wartungsfenster auf den Kunden im Kanal „Freigegeben“ eingespielt."])
+            "Wird im nächsten Wartungsfenster bei den Kunden eingespielt."])
         return ok
 
     def revoke_checkmk(self, edition, ver, *, by=None, comment=""):
@@ -454,7 +454,7 @@ class Releases:
             return False
         snap = snap or self.repo.current_snapshot(p, TEST)
         if not snap:
-            self.log.err(f"{pid}: kein Stand im Test-Repo")
+            self.log.err(f"{pid}: kein Stand in Repo 1")
             return False
         e = data()["os"].get(pid, {}).get(snap)
         if not e:      # z. B. Stand aus der Zeit vor 0.4.7
@@ -488,8 +488,10 @@ class Releases:
                     y["status"] = "ersetzt"
                     _hist(y, "ersetzt", f"durch {snap}", "automatisch")
         _update(fn)
-        cur_t = self.repo.current_snapshot(p, TEST)
-        if not cur_t or (self.repo.snapshot_time(p, cur_t) or "") <= ts_new:
+        cur_t = self.repo.published_snapshot(p, TEST)
+        if cur_t is None:                           # aptly gerade nicht lesbar: Repo 1 lieber nicht anfassen
+            self.log.warn(f"{pid}: Repo 1 nicht lesbar – wird beim nächsten Lauf bereinigt")
+        elif not cur_t or (self.repo.snapshot_time(p, cur_t) or "") <= ts_new:
             self.repo.publish_empty(p, TEST)        # Repo 1: nichts Neues mehr fuer dieses Betriebssystem
             self.log.info(f"{pid}: Repo 1 ist jetzt leer (der Stand liegt in Repo 2)")
 
@@ -536,7 +538,7 @@ class Releases:
                 _hist(lst[cur], "zurueckgezogen", f"zurück auf {back}" + (f" – {comment}" if comment else ""), by)
         _update(fn)
         self.repo.remember_snapshots()
-        self.log.ok(f"{pid}: Freigabe-Repo wieder auf {back}")
+        self.log.ok(f"{pid}: Repo 2 wieder auf {back}")
         self._notify(f"Freigabe zurückgezogen: {p.get('label', pid)}", [f"Stand {cur} zurückgezogen, wieder {back}",
                                                                          f"durch {by or who()}"], "warn")
         return True
@@ -608,11 +610,15 @@ class Releases:
             if self.release_checkmk(e["edition"], e["version"], by="automatisch", mode=mode, allow_untested=True):
                 done.append(f"Checkmk {e['version']}")
         for p in self.cfg["os_profiles"].values():
-            if self.repo.current_snapshot(p, PROD) or not p.get("enabled", True):
+            # erster Stand: nur wenn Repo 2 für dieses Betriebssystem sicher leer ist (nicht bloß gerade nicht
+            # lesbar) und es noch nie eine Freigabe gab – sonst wäre das eine ungetestete Freigabe durch die Hintertür
+            if not p.get("enabled", True) or self.repo.published_snapshot(p, PROD) != "":
+                continue
+            if any(x.get("release") for x in d["os"].get(p["id"], {}).values()):
                 continue
             first = self.repo.current_snapshot(p, TEST)
             if first and self.release_os(p["id"], first, by="automatisch", mode="erststand", allow_untested=True,
-                                         comment="erster Stand – ohne Freigabe-Repo kann kein System Pakete laden"):
+                                         comment="erster Stand – ohne Stand in Repo 2 kann kein System Pakete laden"):
                 done.append(f"{p['id']} {first} (erster Stand)")
         d = data()
         for pid, lst in d["os"].items():
@@ -707,10 +713,10 @@ class Releases:
                     continue
                 if where == "test":
                     x["in_test"] = False
-                    _hist(x, "test_entfernt", "Aufbewahrung Test-Repo", "automatisch")
+                    _hist(x, "test_entfernt", "Aufbewahrung Repo 1", "automatisch")
                 else:
                     x["status"] = "archiviert"
-                    _hist(x, "archiviert", "Aufbewahrung Freigabe-Repo", "automatisch")
+                    _hist(x, "archiviert", "Aufbewahrung Repo 2", "automatisch")
         if changes:
             _update(fn)
         # Ablage: Dateien, die in keinem Repo mehr gebraucht werden (auch zurueckgezogene), loeschen
@@ -791,7 +797,7 @@ class Releases:
                         e["in_test"] = False
                     if e.get("status") == "freigegeben" and s not in keep_p:
                         e["status"] = "archiviert"
-                        _hist(e, "archiviert", "Aufbewahrung Freigabe-Repo", "automatisch")
+                        _hist(e, "archiviert", "Aufbewahrung Repo 2", "automatisch")
                     if s not in exists and e.get("status") != "geloescht":
                         e["status"] = "geloescht"
                         _hist(e, "geloescht", "Aufbewahrung", "automatisch")
@@ -852,9 +858,9 @@ class Releases:
         return ok
 
     def _migrate_two_repos(self):
-        self.log.step("Umstellung auf Test- und Freigabe-Repo (einmalig)")
+        self.log.step("Umstellung auf Repo 1 (Test) und Repo 2 (Freigabe) (einmalig)")
         if not keys.ensure_test_key(self.cfg, self.log):
-            self.log.err("Ohne Schlüssel für das Test-Repo ist die Umstellung nicht möglich")
+            self.log.err("Ohne Schlüssel für Repo 1 ist die Umstellung nicht möglich")
             return False
         from . import config as _config
         if not os.environ.get("UMC_NO_SAVE"):
@@ -904,7 +910,7 @@ class Releases:
             ok = self.repo.ensure_checkmk_repo(p) and ok
         if ok:
             update_state(lambda s: s.update({"freigaben_migrated": _iso()}))
-            self.log.ok("Test-Repo angelegt; bisheriger Inhalt gilt als freigegeben (Freigabe-Repo)")
+            self.log.ok("Repo 1 (Test) angelegt; bisheriger Inhalt gilt als freigegeben (Repo 2)")
             if inv_ver:
                 self.log.info(f"  Checkmk-Version des Masters: {inv_ver}")
         return ok
