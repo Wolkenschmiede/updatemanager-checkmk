@@ -1175,7 +1175,6 @@ function setRepo(st) {
   return h("div", { class: "stack" },
     form("repo", [
       { k: "filter_mode", l: "Umfang der apt-Spiegel", t: "choice", opts: [["packages", "nur benötigte Pakete (klein)"], ["full", "komplette Distribution (groß)"]] },
-      { k: "keep_snapshots", l: "Repo-Stände je Betriebssystem behalten", t: "int", min: 1, max: 60 },
       { k: "sync_retries", l: "Wiederholungen bei Download-Fehlern", t: "int", min: 0, max: 10 },
       { k: "sync_retry_wait_s", l: "Wartezeit zwischen Wiederholungen (Sekunden)", t: "int", min: 0, max: 3600 },
       { k: "full_verify_days", l: "rpm-Spiegel: alle Pakete spätestens nach so vielen Tagen erneut gegen die Herstellersignatur prüfen", t: "int", min: 1, max: 90 },

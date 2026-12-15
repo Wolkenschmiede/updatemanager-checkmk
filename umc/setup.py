@@ -86,15 +86,12 @@ def gpg_setup(cfg, log):
             cfg["repo"]["gpg_key"] = keys[int(v) - 1]["fpr"]
             log.ok(f"Verwende {keys[int(v) - 1]['uid']}")
             return True
-    uid = ask("Name/E-Mail fuer den neuen Repo-Schluessel",
-              f"Checkmk Update Repo <repo@{socket.gethostname()}>")
-    rc, _ = run(["gpg", "--batch", "--passphrase", "", "--quick-gen-key", uid, "rsa4096", "sign", "never"], log)
-    match = [k for k in gpg_secret_keys() if k["uid"] == uid]
-    if rc or not match:
+    from . import keys as _keys
+    if not _keys.create(cfg, _keys.PROD, log):
         log.err("GPG-Schluessel konnte nicht erzeugt werden")
         return False
-    cfg["repo"]["gpg_key"] = match[-1]["fpr"]
-    log.ok("Neuer Signierschluessel erzeugt. Satelliten brauchen danach das neue Vorbereitungs-Skript.")
+    log.ok("Neuer Signierschluessel (mit Passphrase im Secrets-Verzeichnis) erzeugt. "
+           "Satelliten brauchen danach das neue Vorbereitungs-Skript.")
     return True
 
 
@@ -110,6 +107,13 @@ def edit_master(cfg, log=None):
     m["jumphost"] = ask("Jumphost (leer = direkte Verbindung)", m.get("jumphost", ""), required=False)
     m["checkmk_host"] = ask("Hostname des Masters IN Checkmk (fuer Downtime, leer = keine)",
                             m.get("checkmk_host", ""), required=False)
+    old_ch = m.get("channel", "freigabe")
+    m["channel"] = ask_choice("Update-Kanal des Masters", [
+        ("freigabe", "Freigegeben – nur freigegebene Pakete (empfohlen)"),
+        ("sofort", "Sofort – ungetestet aus dem Test-Repo (Checkmk trotzdem nie neuer als die Remote Sites)")],
+        old_ch)
+    if m["channel"] != old_ch:
+        print(yellow("  Kanal geaendert – die Vorbereitung des Masters muss erneut laufen (Menue 3 -> 4)."))
     api_default = m.get("api_url") if m.get("api_url") and m.get("api_url") != old_default \
         else api_url_default(m["host"], m["site"])
     m["api_url"] = ask("REST-API-URL des Masters", api_default)
@@ -150,6 +154,13 @@ def edit_customer(cfg, c=None):
                             c["checkmk_host"], required=False)
     c["ssh_port"] = ask_int("SSH-Port", c["ssh_port"] or 22, 1, 65535)
     c["jumphost"] = ask("Jumphost (leer = Standard aus SSH-Einstellungen)", c["jumphost"], required=False)
+    old_ch = c.get("channel", "freigabe")
+    c["channel"] = ask_choice("Update-Kanal", [
+        ("freigabe", "Freigegeben – nur getestete/freigegebene Pakete aus dem Freigabe-Repo (empfohlen)"),
+        ("sofort", "Sofort – neue Pakete ungetestet direkt aus dem Test-Repo")], old_ch)
+    if not new and c["channel"] != old_ch:
+        print(yellow("  Kanal geaendert – die Vorbereitung muss erneut laufen (andere Schluessel). "
+                     "Menue Kunden -> Vorbereiten."))
     c["notes"] = ask("Notiz (optional)", c.get("notes", ""), required=False)
     if new:
         c["enabled"] = True
@@ -204,7 +215,7 @@ def edit_repo(cfg):
     r["filter_mode"] = ask_choice("Umfang der apt-Spiegel (Ubuntu/Debian)", [
         ("packages", "Nur Pakete, die auf den Systemen installiert sind (klein, empfohlen)"),
         ("full", "Kompletter Spiegel (sehr gross, > 100 GB je Version)")], r["filter_mode"])
-    r["keep_snapshots"] = ask_int("Wie viele Repo-Staende fuer Rollback behalten?", r["keep_snapshots"], 1, 100)
+    print(dim("Aufbewahrung der Staende je Repo: Menue f (Freigaben) -> 7."))
     r["sync_retries"] = ask_int("Wiederholungen bei Download-Fehlern", r["sync_retries"], 1, 10)
     r["full_verify_days"] = ask_int("rpm-Spiegel: nach wie vielen Tagen alle Pakete erneut gegen die "
                                     "Herstellersignatur pruefen?", r.get("full_verify_days", 7), 1, 90)
@@ -371,10 +382,19 @@ def wizard(cfg=None):
 
 # ================================================================ Systemeinrichtung
 NGINX_TEMPLATE = """# erzeugt von updatemanager-checkmk – Aenderungen ueber das Menue
+# Freigabe-Repo (Repo 2): fuer alle Kunden und den Master (ueber den SSH-Tunnel)
 server {{
     listen {port};
     server_name _;
     root {public};
+    autoindex on;
+    location /test/ {{ return 404; }}
+}}
+# Test-Repo (Repo 1): nur lokal – fuer Labor-Systeme und den Kanal "Sofort" (ueber den SSH-Tunnel)
+server {{
+    listen 127.0.0.1:{test_port};
+    server_name _;
+    root {public}/test;
     autoindex on;
 }}
 """
@@ -389,7 +409,8 @@ def _read(path):
 
 def nginx_conf_text(cfg):
     repo = Repo(cfg, None)
-    return NGINX_TEMPLATE.format(port=cfg["repo"]["listen_port"], public=repo.public_dir)
+    return NGINX_TEMPLATE.format(port=cfg["repo"]["listen_port"], public=repo.public_dir,
+                                 test_port=cfg["repo"].get("test_listen_port", 8081))
 
 
 def system_setup(cfg, log):
@@ -402,7 +423,7 @@ def system_setup(cfg, log):
         ("Paketquellen aktualisieren", ["sudo", "apt-get", "-q", "update"]),
         ("Pakete installieren (aptly, nginx, gnupg, chrony, Debian-Schluessel)",
          ["sudo", "apt-get", "-q", "-y", "install", "aptly", "nginx", "gnupg", "chrony", "debian-archive-keyring"]),
-        ("Repo-Verzeichnisse anlegen", ["sudo", "mkdir", "-p", f"{root}/aptly/public", f"{root}/checkmk"]),
+        ("Repo-Verzeichnisse anlegen", ["sudo", "mkdir", "-p", f"{root}/aptly/public/test", f"{root}/checkmk"]),
         ("Rechte setzen", ["sudo", "chown", "-R", f"{user}:", root]),
     ]
     for label, cmd in steps:
@@ -443,8 +464,12 @@ def system_setup(cfg, log):
         if Path(kr).exists():
             run(["gpg", "--no-default-keyring", "--keyring", "trustedkeys.gpg", "--import", kr], log, quiet=True)
 
-    log.info(bold("> Signierschluessel fuer das eigene Repo"))
+    log.info(bold("> Signierschluessel fuer das Freigabe-Repo"))
     if not gpg_setup(cfg, log):
+        return False
+    log.info(bold("> Signierschluessel fuer das Test-Repo"))
+    from . import keys as _keys
+    if not _keys.ensure_test_key(cfg, log):
         return False
 
     log.info(bold("> Zeitquelle (NTP) fuer die Kunden"))
@@ -458,10 +483,11 @@ def system_setup(cfg, log):
     elif cfg.get("ntp_server"):
         cfg["ntp_server"] = ask("NTP-Server fuer die Kunden (leer = keiner)", cfg["ntp_server"], required=False)
 
-    log.info(bold("> Checkmk-Repos veroeffentlichen"))
+    log.info(bold("> Checkmk-Repos veroeffentlichen (Test und Freigabe)"))
     for p in repo.profiles(only_used=False):
         repo.ensure_checkmk_repo(p)
-    repo.export_key()
+    repo.export_key(_keys.PROD)
+    repo.export_key(_keys.TEST)
     log.ok("Update-Server eingerichtet.")
     return True
 
@@ -483,7 +509,9 @@ def system_check(cfg, log):
     item(Path(expand(cfg["ssh"]["key"])).exists(), f"SSH-Schluessel {cfg['ssh']['key']}", "Menue 5")
     item(Path(expand(cfg["master"]["api_secret_file"])).exists(), "Automation-Secret des Masters", "Menue 3")
     keys = [k["fpr"] for k in gpg_secret_keys()]
-    item(cfg["repo"].get("gpg_key") in keys, "Repo-Signierschluessel", "Einrichtung ausfuehren")
+    item(cfg["repo"].get("gpg_key") in keys, "Signierschluessel Freigabe-Repo", "Einrichtung ausfuehren")
+    item(bool(cfg["repo"].get("test_gpg_key")) and cfg["repo"]["test_gpg_key"] in keys,
+         "Signierschluessel Test-Repo", "Einrichtung ausfuehren oder Repo-Sync (legt ihn an)")
     item((repo.public_dir / "repo-key.asc").exists(), "Oeffentlicher Repo-Schluessel exportiert")
     from .osprofiles import repo_probe_path
     import urllib.request
@@ -492,12 +520,15 @@ def system_check(cfg, log):
         if not path:
             item(False, f"Repo {p['id']}", "keine Repo-URLs eingetragen")
             continue
-        url = f"http://{cfg['repo']['listen_host']}:{cfg['repo']['listen_port']}{path}"
-        try:
-            with urllib.request.urlopen(url, timeout=5) as r:
-                item(r.status == 200, f"Repo {p['id']} per HTTP erreichbar")
-        except Exception as e:
-            item(False, f"Repo {p['id']} per HTTP erreichbar ({url})", f"{e} – erst Repo synchronisieren?")
+        for label, host, port in (("Freigabe-Repo", cfg["repo"]["listen_host"], cfg["repo"]["listen_port"]),
+                                  ("Test-Repo", "127.0.0.1", cfg["repo"].get("test_listen_port", 8081))):
+            url = f"http://{host}:{port}{path}"
+            try:
+                with urllib.request.urlopen(url, timeout=5) as r:
+                    item(r.status == 200, f"{label} {p['id']} per HTTP erreichbar")
+            except Exception as e:
+                item(False, f"{label} {p['id']} per HTTP erreichbar ({url})",
+                     f"{e} – erst Repo synchronisieren? Test-Repo: Einrichtung erneut ausfuehren (nginx)")
     if any(p["family"] != "apt" for p in repo.profiles()):
         for prog in ("dnf", "createrepo_c", "rpmkeys"):
             item(bool(shutil.which(prog)), f"Programm {prog} (fuer rpm-Spiegel und Signaturpruefung)",
@@ -516,6 +547,7 @@ PREP_TEMPLATE = r"""#!/bin/bash
 #      sudo bash @@FILE@@
 #  Unterstuetzt: Ubuntu, Debian, RHEL/Rocky/Alma/Oracle/CentOS Stream, SLES/openSUSE.
 #  Das Skript erkennt das System selbst und kann gefahrlos mehrfach laufen.
+#  Kanal: @@CHANNEL@@ – @@CHANNEL_TEXT@@
 # =====================================================================
 set -euo pipefail
 SVC_USER="@@SVC_USER@@"
@@ -573,16 +605,39 @@ SUDO
 chmod 440 /etc/sudoers.d/updatemanager-checkmk
 visudo -cf /etc/sudoers.d/updatemanager-checkmk >/dev/null
 
-echo ">>> 3/7 Signierschluessel des Repos"
-KEYFILE_APT=/etc/apt/keyrings/updatemanager-repo.asc
+echo ">>> 3/7 Signierschluessel des Repos (Kanal @@CHANNEL@@)"
+# Kanal "freigabe": nur der Freigabe-Schluessel – Pakete aus dem Test-Repo werden abgelehnt.
+# Kanal "sofort"/Labor: zusaetzlich der Test-Schluessel.
+KEYFILE_APT=/etc/apt/keyrings/updatemanager-repo.gpg
 KEYFILE_RPM=/etc/pki/rpm-gpg/RPM-GPG-KEY-updatemanager-checkmk
-if [ "$FAMILY" = apt ]; then install -d -m 755 /etc/apt/keyrings; KEYFILE=$KEYFILE_APT
-else install -d -m 755 /etc/pki/rpm-gpg; KEYFILE=$KEYFILE_RPM; fi
-cat > "$KEYFILE" <<'GPG'
+KEYFILE_RPM_TEST=/etc/pki/rpm-gpg/RPM-GPG-KEY-updatemanager-checkmk-test
+if [ "$FAMILY" = apt ]; then
+  install -d -m 755 /etc/apt/keyrings
+  base64 -d > "$KEYFILE_APT" <<'GPG'
+@@APTKEYRING@@
+GPG
+  chmod 644 "$KEYFILE_APT"
+  rm -f /etc/apt/keyrings/updatemanager-repo.asc
+  RPM_KEYS=""
+else
+  install -d -m 755 /etc/pki/rpm-gpg
+  cat > "$KEYFILE_RPM" <<'GPG'
 @@REPOKEY@@
 GPG
-chmod 644 "$KEYFILE"
-if [ "$FAMILY" != apt ]; then rpm --import "$KEYFILE" 2>/dev/null || true; fi
+  chmod 644 "$KEYFILE_RPM"
+  rpm --import "$KEYFILE_RPM" 2>/dev/null || true
+  RPM_KEYS="file://$KEYFILE_RPM"
+  cat > "$KEYFILE_RPM_TEST" <<'GPG'
+@@TESTKEY@@
+GPG
+  if grep -q "BEGIN PGP PUBLIC KEY BLOCK" "$KEYFILE_RPM_TEST"; then
+    chmod 644 "$KEYFILE_RPM_TEST"
+    rpm --import "$KEYFILE_RPM_TEST" 2>/dev/null || true
+    RPM_KEYS="$RPM_KEYS file://$KEYFILE_RPM_TEST"
+  else
+    rm -f "$KEYFILE_RPM_TEST"
+  fi
+fi
 # rpm-Systeme pruefen zusaetzlich die Signatur von Checkmk selbst (gpgcheck=1 im Checkmk-Repo)
 KEYFILE_CMK="@@CMKKEYFILE@@"
 if [ "$FAMILY" != apt ]; then
@@ -626,29 +681,32 @@ Signed-By: $KEYFILE_APT
 SRC
   ;;
 dnf)
-  VENDOR_KEY=$(grep -h '^gpgkey=' /etc/yum.repos.d/*.repo 2>/dev/null | head -1 | cut -d= -f2- || true)
+  # Herstellerschluessel aus den bisherigen Repo-Dateien (nicht aus unseren eigenen; sonst aus der Sicherung)
+  VENDOR_KEY=$(for f in /etc/yum.repos.d/*.repo; do case "$(basename "$f")" in updatemanager*) ;; *) [ -e "$f" ] && cat "$f";; esac; done \
+               | grep -h '^gpgkey=' | head -1 | cut -d= -f2- || true)
+  [ -n "$VENDOR_KEY" ] || VENDOR_KEY=$(cat "$BK"/*.repo 2>/dev/null | grep -h '^gpgkey=' | head -1 | cut -d= -f2- || true)
   backup /etc/yum.repos.d/*.repo
   {
     echo "# updatemanager-checkmk – erreichbar nur waehrend eines Update-Laufs (SSH-Tunnel)"
     for r in $REPOS; do
       echo "[umc-$r]"; echo "name=updatemanager-checkmk $PROFILE $r"
       echo "baseurl=$REPO/rpm/$PROFILE/current/$r/"; echo "enabled=1"; echo "skip_if_unavailable=False"
-      if [ -n "$VENDOR_KEY" ]; then echo "gpgcheck=1"; echo "gpgkey=$VENDOR_KEY"; else echo "gpgcheck=1"; fi
+      echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=${VENDOR_KEY:+$VENDOR_KEY }$RPM_KEYS"
       echo
     done
     echo "[umc-checkmk]"; echo "name=updatemanager-checkmk Checkmk"
     echo "baseurl=$REPO/rpm/$PROFILE/checkmk/"; echo "enabled=1"
-    echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=file://$KEYFILE_RPM file://$KEYFILE_CMK"
+    echo "gpgcheck=1"; echo "repo_gpgcheck=1"; echo "gpgkey=$RPM_KEYS file://$KEYFILE_CMK"
   } > /etc/yum.repos.d/updatemanager-checkmk.repo
   ;;
 zypper)
   backup /etc/zypp/repos.d/*.repo
   for r in $REPOS; do
-    printf '[umc-%s]\nname=updatemanager-checkmk %s %s\nbaseurl=%s/rpm/%s/current/%s/\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\n' \
-      "$r" "$PROFILE" "$r" "$REPO" "$PROFILE" "$r" > "/etc/zypp/repos.d/updatemanager-$r.repo"
+    printf '[umc-%s]\nname=updatemanager-checkmk %s %s\nbaseurl=%s/rpm/%s/current/%s/\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\nrepo_gpgcheck=1\npkg_gpgcheck=1\ngpgkey=%s\n' \
+      "$r" "$PROFILE" "$r" "$REPO" "$PROFILE" "$r" "$RPM_KEYS" > "/etc/zypp/repos.d/updatemanager-$r.repo"
   done
-  printf '[umc-checkmk]\nname=updatemanager-checkmk Checkmk\nbaseurl=%s/rpm/%s/checkmk/\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\npkg_gpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file://%s file://%s\n' \
-    "$REPO" "$PROFILE" "$KEYFILE_RPM" "$KEYFILE_CMK" > /etc/zypp/repos.d/updatemanager-checkmk.repo
+  printf '[umc-checkmk]\nname=updatemanager-checkmk Checkmk\nbaseurl=%s/rpm/%s/checkmk/\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\npkg_gpgcheck=1\nrepo_gpgcheck=1\ngpgkey=%s file://%s\n' \
+    "$REPO" "$PROFILE" "$RPM_KEYS" "$KEYFILE_CMK" > /etc/zypp/repos.d/updatemanager-checkmk.repo
   ;;
 esac
 
@@ -710,10 +768,20 @@ def prepare_script(cfg, t, log):
         log.err("Kein oeffentlicher SSH-Schluessel – zuerst unter 'SSH & Tunnel' erzeugen.")
         return None
     repo = Repo(cfg, log)
-    key = repo.export_key()
-    if not key:
+    from . import keys as _keys
+    from .config import channel_of
+    ch = channel_of(t)
+    kinds = [_keys.PROD] + ([_keys.TEST] if ch in ("sofort", "labor") else [])
+    key = _keys.export(cfg, [_keys.PROD])
+    if "BEGIN PGP PUBLIC KEY" not in key:
         log.err("Repo-Signierschluessel fehlt – zuerst 'System einrichten' ausfuehren.")
         return None
+    if _keys.TEST in kinds and not _keys.fpr(cfg, _keys.TEST):
+        log.err("Schluessel des Test-Repos fehlt – zuerst einen Repo-Sync ausfuehren (legt ihn an).")
+        return None
+    import base64 as _b64
+    apt_ring = _b64.encodebytes(_keys.export(cfg, kinds, armor=False)).decode().strip()
+    test_key = _keys.export(cfg, [_keys.TEST]) if _keys.TEST in kinds else ""
     try:
         cmk_key = repo.checkmk_public_key()
     except Exception as e:
@@ -730,6 +798,9 @@ def prepare_script(cfg, t, log):
         "@@NTP@@": cfg.get("ntp_server", ""), "@@TZ@@": cfg["schedule"]["timezone"],
         "@@RPM_CASES@@": _rpm_cases(cfg), "@@PUBKEY@@": pk, "@@REPOKEY@@": key.strip(),
         "@@CMKKEYFILE@@": CMK_KEY_RPM, "@@CMKKEY@@": cmk_key.strip(),
+        "@@APTKEYRING@@": apt_ring, "@@TESTKEY@@": test_key.strip(), "@@CHANNEL@@": ch,
+        "@@CHANNEL_TEXT@@": {"freigabe": "nur freigegebene Pakete (Freigabe-Repo)",
+                             "sofort": "ungetestet aus dem Test-Repo", "labor": "Labor-System (Test-Repo)"}[ch],
     }.items():
         text = text.replace(k, v)
     path = PREP_DIR / fname

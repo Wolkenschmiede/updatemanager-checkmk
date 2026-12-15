@@ -56,6 +56,7 @@ updatemanager-checkmk macht daraus einen automatischen, nachvollziehbaren Ablauf
 - 📦 **Eigenes Repository je OS** – Ubuntu, Debian, RHEL/Rocky/Alma/Oracle/CentOS Stream, SLES/openSUSE.
   Datierte Snapshots als Rückfallebene, GPG-signiert, ausgeliefert per nginx.
 - 🚀 **Checkmk-Patch- und Major-Updates** – Neue Releases werden täglich erkannt, anhand der GPG-Signatur von Checkmk geprüft und ins Repo geladen.
+- 🧪 **Test- und Freigabe-Repo** – Neue Pakete landen im Test-Repo; zu den Kunden kommt nur Freigegebenes (manuell oder automatisch nach Labortest bzw. Wartezeit), signiert mit eigenem Freigabe-Schlüssel.
 - 🔏 **Nur signierte Pakete** – Checkmk-Pakete und rpm-Spiegel werden gegen die Herstellersignatur geprüft (Quarantäne, nicht abschaltbar), abgelehnte Dateien sofort gemeldet.
   Major-Schritte nur mit Regelprüfung (eine Version pro Schritt, vorher neuester Patch, Paket für jedes OS vorhanden, passende Edition).
 - ⚡ **Parallel** – Alle Kunden werden gleichzeitig aktualisiert (einstellbar), der Master als Letztes.

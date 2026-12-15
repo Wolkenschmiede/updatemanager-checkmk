@@ -1,0 +1,788 @@
+"""Test-Repo (Repo 1) und Freigabe-Repo (Repo 2): Staende, Freigaben, automatische Freigabe, Aufbewahrung.
+
+Ablauf
+  1. Der taegliche Sync laedt neue Checkmk-Versionen und OS-Staende ins Test-Repo (Herstellersignatur geprueft)
+     und legt dafuer einen Eintrag an (Status 'neu').
+  2. Labortest (manuell oder automatisch) setzt 'test_ok' bzw. 'test_fehler'.
+  3. Freigabe – manuell oder automatisch nach den Regeln in config 'release' – prueft die Datei erneut
+     (Signatur des Herstellers, SHA256 = getestete Datei), nimmt sie ins Freigabe-Repo auf, signiert mit dem
+     Freigabe-Schluessel und schreibt ein signiertes Freigabe-Protokoll nach <repo>/freigaben/.
+  4. Kunden im Kanal 'freigabe' bekommen im Wartungsfenster nur, was im Freigabe-Repo liegt.
+
+Zustand: state.json -> "freigaben"
+  checkmk: {"<edition>:<version>": {edition, version, found, status, major, files: {profil: {name, sha256}},
+                                     in_test, test, release, history}}
+  os:      {"<profil>": {"<stand>": {profile, snapshot, found, status, summary, in_test, test, release, history}}}
+"""
+import datetime as _dt
+import getpass
+import hashlib
+import json
+import os
+import re
+
+from . import keys
+from .common import dim, load_state, now, update_state, vbase, vparse
+from .config import release_policy
+from .keys import PROD, TEST
+
+STATUS = {
+    "neu": "neu im Test-Repo", "im_test": "im Labortest", "test_ok": "Test bestanden",
+    "test_fehler": "Test fehlgeschlagen", "freigegeben": "freigegeben", "zurueckgezogen": "zurueckgezogen",
+    "ersetzt": "durch neueren Stand ersetzt", "archiviert": "aus dem Freigabe-Repo entfernt (Aufbewahrung)",
+    "geloescht": "geloescht",
+}
+OPEN = ("neu", "im_test", "test_ok", "test_fehler")
+MODES = {"manuell": "nur manuell", "nach_test": "automatisch nach bestandenem Labortest",
+         "ungetestet": "automatisch ohne Test"}
+
+
+def who():
+    return os.environ.get("UMC_USER") or getpass.getuser()
+
+
+def _iso(t=None):
+    return (t or now()).isoformat(timespec="seconds")
+
+
+def age_days(iso):
+    try:
+        return (now() - _dt.datetime.fromisoformat(iso)).total_seconds() / 86400
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def data():
+    d = load_state().get("freigaben") or {}
+    d.setdefault("checkmk", {})
+    d.setdefault("os", {})
+    return d
+
+
+def _update(fn):
+    def wrap(s):
+        d = s.setdefault("freigaben", {})
+        d.setdefault("checkmk", {})
+        d.setdefault("os", {})
+        fn(d)
+    update_state(wrap)
+
+
+def _hist(entry, event, text="", by=None):
+    entry.setdefault("history", []).append({"time": _iso(), "event": event, "by": by or who(), "text": text})
+    del entry["history"][:-30]
+
+
+def cmk_key(edition, ver):
+    return f"{edition}:{ver}"
+
+
+def released_set(pid):
+    """{(edition, version)} im Freigabe-Repo fuer ein Betriebssystem."""
+    res = set()
+    for e in data()["checkmk"].values():
+        if e.get("status") == "freigegeben" and (not e.get("files") or pid in e["files"]):
+            res.add((e["edition"], e["version"]))
+    return res
+
+
+def test_removed(pid):
+    """{(edition, version)}, die nach der Aufbewahrung nicht mehr ins Test-Repo gehoeren."""
+    return {(e["edition"], e["version"]) for e in data()["checkmk"].values() if e.get("in_test") is False}
+
+
+def _master_version(cfg):
+    inv = load_state().get("inventory", {})
+    return vbase((inv.get(cfg["master"].get("name")) or {}).get("checkmk") or "")
+
+
+def _branch(v):
+    t = vparse(v or "")
+    return t[:3] if t else None
+
+
+# ================================================================ neue Staende registrieren (Sync)
+def register_checkmk(repo, edition, ver, p, path):
+    """Neue Checkmk-Datei im Test-Repo festhalten (je Version ein Eintrag, Dateien je Betriebssystem)."""
+    if repo.dry:
+        return
+    digest = sha256(path)
+    mver = _master_version(repo.cfg)
+    fresh = []
+
+    def fn(d):
+        k = cmk_key(edition, ver)
+        e = d["checkmk"].get(k)
+        if not e:
+            e = {"edition": edition, "version": ver, "found": _iso(), "status": "neu", "files": {},
+                 "in_test": True, "test": None, "release": None}
+            if mver and _branch(ver) and _branch(mver) and _branch(ver) > _branch(mver):
+                e["major"] = True
+            if mver and ver == mver:
+                # laeuft schon auf dem Master – ist damit im Einsatz und gilt als freigegeben
+                e["status"] = "freigegeben"
+                e["release"] = {"time": _iso(), "by": "automatisch", "mode": "im_einsatz",
+                                "comment": "Version des Masters"}
+                _hist(e, "freigegeben", "laeuft bereits auf dem Master", "automatisch")
+            else:
+                _hist(e, "neu", f"im Test-Repo ({p['id']})", "sync")
+                fresh.append(k)
+            d["checkmk"][k] = e
+        old = (e["files"].get(p["id"]) or {}).get("sha256")
+        if old and old != digest and e["status"] in ("freigegeben",):
+            _hist(e, "datei_geaendert", f"{p['id']}: andere Datei als bei der Freigabe", "sync")
+        e["files"][p["id"]] = {"name": path.name, "sha256": digest}
+        if e["status"] == "geloescht":          # frueher aufgeraeumt, jetzt erneut geladen
+            e["status"], e["in_test"] = "neu", True
+            _hist(e, "neu", f"erneut im Test-Repo ({p['id']})", "sync")
+        if e.get("in_test") is False and e["status"] in OPEN:
+            e["in_test"] = True
+    _update(fn)
+    if fresh:
+        repo.new_checkmk.append((edition, ver))
+
+
+def register_os(repo, pid, snap):
+    """Neuen OS-Stand im Test-Repo festhalten (mit Zusammenfassung der Aenderungen zum Freigabe-Repo)."""
+    if repo.dry:
+        return
+    p = repo.profile(pid)
+    base = repo.current_snapshot(p, PROD) if p else None
+    summary = os_diff(repo, p, base, snap) if p else {}
+
+    def fn(d):
+        lst = d["os"].setdefault(pid, {})
+        if snap not in lst:
+            e = {"profile": pid, "snapshot": snap, "found": _iso(), "status": "neu", "summary": summary,
+                 "in_test": True, "test": None, "release": None}
+            _hist(e, "neu", "im Test-Repo", "sync")
+            lst[snap] = e
+    _update(fn)
+
+
+def os_diff(repo, p, old, new):
+    """Kurze Zusammenfassung, was sich zwischen zwei Staenden aendert."""
+    res = {"base": old, "changed": 0, "added": 0, "removed": 0, "kernel": False, "packages": []}
+    if not old or old == new:
+        return res
+    try:
+        if p["family"] == "apt":
+            rc, out = repo.aptly("snapshot", "diff", old, new, mutating=False, quiet=True, timeout=600)
+            for line in out.splitlines() if rc == 0 else []:
+                if line[:1] not in "!+-" or "|" not in line:
+                    continue
+                parts = [x.strip() for x in line[1:].split("|")]
+                if len(parts) < 4:
+                    continue
+                name, a, b = parts[1], parts[2], parts[3]
+                kind = {"!": "changed", "+": "added", "-": "removed"}[line[0]]
+                res[kind] += 1
+                if name.startswith(("linux-image", "linux-modules", "kernel")):
+                    res["kernel"] = True
+                if len(res["packages"]) < 40:
+                    res["packages"].append(f"{name} {a or '–'} -> {b or '–'}")
+        else:
+            def names(snap):
+                d = repo.pub(TEST) / "rpm" / p["id"] / "snapshots" / snap
+                if not d.exists():
+                    d = repo.pub(PROD) / "rpm" / p["id"] / "snapshots" / snap
+                return {f.name for f in d.rglob("*.rpm")} if d.exists() else set()
+            a, b = names(old), names(new)
+            res["added"], res["removed"] = len(b - a), len(a - b)
+            res["changed"] = min(res["added"], res["removed"])
+            res["kernel"] = any(n.startswith(("kernel-", "kernel-core")) for n in b - a)
+            res["packages"] = sorted(b - a)[:40]
+    except Exception as e:      # Zusammenfassung ist nur Information
+        res["error"] = str(e)
+    return res
+
+
+# ================================================================ Freigaben
+class Releases:
+    def __init__(self, repo):
+        self.repo, self.cfg, self.log, self.dry = repo, repo.cfg, repo.log, repo.dry
+
+    # ------------------------------------------------------------ Hilfen
+    def _protocol(self, name, entry):
+        """Signiertes Freigabe-Protokoll ins Freigabe-Repo schreiben (freigaben/<name>.json + .asc)."""
+        if self.dry:
+            return None
+        d = self.repo.pub(PROD) / "freigaben"
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"{name}.json"
+        f.write_text(json.dumps(entry, indent=2, ensure_ascii=False) + "\n")
+        if not keys.sign_file(self.cfg, PROD, f, self.log):
+            self.log.warn(f"Freigabe-Protokoll {f.name} konnte nicht signiert werden")
+        return f
+
+    def _notify(self, title, lines, level="ok"):
+        try:
+            from .notify import Notifier
+            nt = Notifier(self.cfg, self.log, self.dry)
+            if nt.enabled:
+                nt.send(title, level, lines)
+        except Exception as e:
+            self.log.warn(f"Teams-Benachrichtigung fehlgeschlagen: {e}")
+
+    def has_lab(self, pid):
+        """Gibt es ein aktives Labor-System mit diesem Betriebssystem?"""
+        inv = load_state().get("inventory", {})
+        return any((inv.get(t["name"]) or {}).get("profile") == pid
+                   for t in self.cfg.get("lab_systems", []) if t.get("enabled", True))
+
+    def lab_checkmk_possible(self):
+        return any(t.get("site") and t.get("enabled", True) for t in self.cfg.get("lab_systems", []))
+
+    # ------------------------------------------------------------ Checkmk
+    def release_checkmk(self, edition, ver, *, by=None, comment="", mode="manuell", allow_untested=False):
+        k = cmk_key(edition, ver)
+        e = data()["checkmk"].get(k)
+        if not e:
+            self.log.err(f"Checkmk {ver} ({edition}) ist nicht im Test-Repo")
+            return False
+        if e["status"] == "freigegeben":
+            self.log.info(f"Checkmk {ver} ({edition}) ist bereits freigegeben")
+            return True
+        if e["status"] in ("geloescht",):
+            self.log.err(f"Checkmk {ver} ({edition}) wurde bereits geloescht")
+            return False
+        tested = e["status"] == "test_ok"
+        if mode == "manuell" and not tested and not allow_untested:
+            self.log.err(f"Checkmk {ver}: kein bestandener Test ({STATUS.get(e['status'], e['status'])}). "
+                         "Ohne Test nur bewusst freigeben (Option --ohne-test bzw. Rueckfrage).")
+            return False
+        self.log.step(f"Freigabe Checkmk {ver} ({edition})")
+        profs = [self.repo.profile(pid) for pid in e["files"] if self.repo.profile(pid)]
+        if not profs:
+            self.log.err("Keine Paketdateien zu dieser Version in der Ablage")
+            return False
+        for p in profs:
+            f = next((d["file"] for d in self.repo.checkmk_files(p)
+                      if d["edition"] == edition and d["version"] == ver), None)
+            if not f:
+                self.log.err(f"{p['id']}: Datei fehlt in der Ablage")
+                return False
+            res = self.repo._verify_or_none(f, f.name)
+            if res is None:
+                return False
+            if not res[0]:
+                self.repo.reject(f, res[1], f"Freigabe Checkmk {ver} ({p['id']})")
+                self.repo.withdraw_checkmk(p, f.name)
+                return False
+            want = e["files"][p["id"]].get("sha256")
+            if want and sha256(f) != want:
+                self.log.err(f"{p['id']}: Datei weicht von der getesteten ab (SHA256) – Freigabe abgebrochen")
+                self.repo.sig_failures.append({"time": _iso(), "what": f"Freigabe Checkmk {ver} ({p['id']})",
+                                               "file": f.name, "reason": "SHA256 weicht von der getesteten Datei ab"})
+                return False
+            self.log.ok(f"  {p['id']}: {f.name} – Signatur von Checkmk gueltig, Datei = getestete Datei")
+        if self.dry:
+            self.log.info(dim(f"[DRY-RUN] Checkmk {ver} ins Freigabe-Repo aufnehmen"))
+            return True
+        rel = {"time": _iso(), "by": by or who(), "mode": mode, "comment": comment,
+               "test": e.get("test"), "tested": tested}
+
+        def fn(d):
+            x = d["checkmk"][k]
+            x["status"], x["release"] = "freigegeben", rel
+            _hist(x, "freigegeben", f"{MODES.get(mode, mode)}" + (f" – {comment}" if comment else ""), rel["by"])
+        _update(fn)
+        ok = all([self.repo.ensure_checkmk_repo(p, PROD) for p in profs])
+        entry = dict(data()["checkmk"][k], repo="freigabe")
+        self._protocol(f"checkmk-{edition}-{ver}", entry)
+        self.log.ok(f"Checkmk {ver} ({edition}) freigegeben – kommt im naechsten Wartungsfenster zu den Kunden")
+        self._notify(f"Freigegeben: Checkmk {ver}", [
+            f"**Checkmk {ver}** ({edition}) liegt jetzt im Freigabe-Repo.",
+            f"Freigabe: {MODES.get(mode, mode)} durch {rel['by']}" + (f" – {comment}" if comment else ""),
+            "Test: " + ("bestanden" if tested else "ohne Labortest"),
+            "Wird im nächsten Wartungsfenster auf den Kunden im Kanal „Freigegeben“ eingespielt."])
+        return ok
+
+    def revoke_checkmk(self, edition, ver, *, by=None, comment=""):
+        k = cmk_key(edition, ver)
+        e = data()["checkmk"].get(k)
+        if not e or e["status"] != "freigegeben":
+            self.log.err(f"Checkmk {ver} ({edition}) ist nicht freigegeben")
+            return False
+        inv = load_state().get("inventory", {})
+        users = sorted(n for n, i in inv.items() if vbase(i.get("checkmk") or "") == ver)
+        if users:
+            self.log.warn(f"Bereits installiert auf: {', '.join(users)} – dort bleibt die Version (kein Downgrade)")
+        if self.dry:
+            return True
+
+        def fn(d):
+            x = d["checkmk"][k]
+            x["status"] = "zurueckgezogen"
+            _hist(x, "zurueckgezogen", comment, by)
+        _update(fn)
+        ok = all([self.repo.ensure_checkmk_repo(p, PROD) for pid in e["files"] if (p := self.repo.profile(pid))])
+        self._protocol(f"checkmk-{edition}-{ver}", dict(data()["checkmk"][k], repo="freigabe"))
+        self.log.ok(f"Freigabe von Checkmk {ver} zurueckgezogen")
+        self._notify(f"Freigabe zurückgezogen: Checkmk {ver}", [f"durch {by or who()}" + (f" – {comment}" if comment else "")]
+                     + ([f"Bereits installiert auf: {', '.join(users)}"] if users else []), "warn")
+        return ok
+
+    # ------------------------------------------------------------ OS
+    def release_os(self, pid, snap=None, *, by=None, comment="", mode="manuell", allow_untested=False):
+        p = self.repo.profile(pid)
+        if not p:
+            self.log.err(f"Unbekanntes Betriebssystem-Profil: {pid}")
+            return False
+        snap = snap or self.repo.current_snapshot(p, TEST)
+        if not snap:
+            self.log.err(f"{pid}: kein Stand im Test-Repo")
+            return False
+        e = data()["os"].get(pid, {}).get(snap)
+        if not e:      # z. B. Stand aus der Zeit vor 0.4.7
+            register_os(self.repo, pid, snap)
+            e = data()["os"].get(pid, {}).get(snap) or {"status": "neu"}
+        if e.get("status") == "freigegeben" and self.repo.current_snapshot(p, PROD) == snap:
+            self.log.info(f"{pid}: Stand {snap} ist bereits freigegeben")
+            return True
+        tested = e.get("status") == "test_ok"
+        if mode == "manuell" and not tested and not allow_untested:
+            self.log.err(f"{pid}: Stand {snap} hat keinen bestandenen Test ({STATUS.get(e.get('status'), '?')}). "
+                         "Ohne Test nur bewusst freigeben (Option --ohne-test bzw. Rueckfrage).")
+            return False
+        self.log.step(f"Freigabe {pid}: Stand {snap}")
+        if not self.repo.publish_os(p, snap, PROD):
+            return False
+        if self.dry:
+            return True
+        rel = {"time": _iso(), "by": by or who(), "mode": mode, "comment": comment,
+               "test": e.get("test"), "tested": tested}
+        ts_new = self.repo.snapshot_time(p, snap) or ""
+
+        def fn(d):
+            lst = d["os"].setdefault(pid, {})
+            x = lst.setdefault(snap, {"profile": pid, "snapshot": snap, "found": _iso(), "in_test": True,
+                                      "summary": {}, "test": None})
+            x["status"], x["release"] = "freigegeben", rel
+            _hist(x, "freigegeben", f"{MODES.get(mode, mode)}" + (f" – {comment}" if comment else ""), rel["by"])
+            for s2, y in lst.items():    # aeltere, nie freigegebene Staende sind damit ueberholt
+                if s2 != snap and y.get("status") in OPEN and (self.repo.snapshot_time(p, s2) or "") < ts_new:
+                    y["status"] = "ersetzt"
+                    _hist(y, "ersetzt", f"durch {snap}", "automatisch")
+        _update(fn)
+        self.repo.remember_snapshots()
+        self._protocol(f"os-{pid}-{snap}", dict(data()["os"][pid][snap], repo="freigabe"))
+        s = e.get("summary") or {}
+        self.log.ok(f"{pid}: Stand {snap} freigegeben")
+        self._notify(f"Freigegeben: {p.get('label', pid)} – Stand {snap}", [
+            f"{s.get('changed', 0)} geänderte, {s.get('added', 0)} neue Pakete"
+            + (", **neuer Kernel**" if s.get("kernel") else ""),
+            f"Freigabe: {MODES.get(mode, mode)} durch {rel['by']}" + (f" – {comment}" if comment else ""),
+            "Test: " + ("bestanden" if tested else "ohne Labortest")])
+        return True
+
+    def revoke_os(self, pid, *, by=None, comment=""):
+        """Freigabe-Repo auf den vorherigen freigegebenen Stand zuruecksetzen."""
+        p = self.repo.profile(pid)
+        if not p:
+            self.log.err(f"Unbekanntes Betriebssystem-Profil: {pid}")
+            return False
+        cur = self.repo.current_snapshot(p, PROD)
+        entries = data()["os"].get(pid, {})
+        prev = [s for s, e in entries.items() if s != cur and e.get("status") == "freigegeben"
+                and s in self.repo.snapshots(p, PROD if p["family"] != "apt" else TEST)]
+        prev.sort(key=lambda s: self.repo.snapshot_time(p, s) or "")
+        if not prev:
+            self.log.err(f"{pid}: kein frueherer freigegebener Stand vorhanden")
+            return False
+        back = prev[-1]
+        if not self.repo.publish_os(p, back, PROD):
+            return False
+        if self.dry:
+            return True
+
+        def fn(d):
+            lst = d["os"].setdefault(pid, {})
+            if cur in lst:
+                lst[cur]["status"] = "zurueckgezogen"
+                _hist(lst[cur], "zurueckgezogen", f"zurueck auf {back}" + (f" – {comment}" if comment else ""), by)
+        _update(fn)
+        self.repo.remember_snapshots()
+        self.log.ok(f"{pid}: Freigabe-Repo wieder auf {back}")
+        self._notify(f"Freigabe zurückgezogen: {p.get('label', pid)}", [f"Stand {cur} zurückgezogen, wieder {back}",
+                                                                         f"durch {by or who()}"], "warn")
+        return True
+
+    # ------------------------------------------------------------ Testergebnis
+    def set_test(self, stream, key, ok, *, by=None, comment="", log_path=None, systems=None, running=False):
+        """Testergebnis eintragen (stream 'checkmk' mit key '<edition>:<version>' oder Profil mit Stand)."""
+        res = {"time": _iso(), "by": by or who(), "ok": ok, "comment": comment, "log": str(log_path or ""),
+               "systems": systems or []}
+        found = []
+
+        def fn(d):
+            x = d["checkmk"].get(key) if stream == "checkmk" else d["os"].get(stream, {}).get(key)
+            if not x:
+                return
+            found.append(True)
+            if running:
+                x["status"] = "im_test"
+                _hist(x, "im_test", comment, res["by"])
+                return
+            x["test"] = res
+            if x["status"] in OPEN:
+                x["status"] = "test_ok" if ok else "test_fehler"
+            _hist(x, "test_ok" if ok else "test_fehler", comment, res["by"])
+        if not self.dry:
+            _update(fn)
+        return bool(found) or self.dry
+
+    # ------------------------------------------------------------ automatische Freigabe
+    def auto_release(self):
+        """Freigaben nach den Regeln (config 'release'). Liefert die Liste der freigegebenen Staende."""
+        done = []
+        rel = self.cfg["release"]
+        pol = release_policy(self.cfg, "checkmk")
+        d = data()
+        for k, e in sorted(d["checkmk"].items(), key=lambda kv: vparse(kv[1]["version"]) or (0,)):
+            if e["status"] not in ("neu", "test_ok") or e["edition"] != self.cfg["checkmk"]["edition"]:
+                continue
+            major = e.get("major") or (_branch(e["version"]) and _branch(_master_version(self.cfg))
+                                       and _branch(e["version"]) > _branch(_master_version(self.cfg)))
+            if major and rel.get("major_manual", True):
+                continue
+            mode = pol["mode"]
+            if mode == "nach_test" and not self.lab_checkmk_possible():
+                mode = pol.get("ohne_labor", "manuell")
+            if mode == "manuell":
+                continue
+            if mode == "nach_test":
+                if e["status"] != "test_ok":
+                    continue
+                ref = (e.get("test") or {}).get("time")
+            else:
+                ref = e["found"]
+            if age_days(ref) < float(pol.get("wait_days", 0)):
+                continue
+            if self.release_checkmk(e["edition"], e["version"], by="automatisch", mode=mode, allow_untested=True):
+                done.append(f"Checkmk {e['version']}")
+        for pid, lst in d["os"].items():
+            p = self.repo.profile(pid)
+            if not p:
+                continue
+            pol = release_policy(self.cfg, pid)
+            mode = pol["mode"]
+            if mode == "nach_test" and not self.has_lab(pid):
+                mode = pol.get("ohne_labor", "manuell")
+            if mode == "manuell":
+                continue
+            cur = self.repo.current_snapshot(p, PROD)
+            cur_t = self.repo.snapshot_time(p, cur) if cur else ""
+            cands = []
+            for s, e in lst.items():
+                if e.get("status") not in ("neu", "test_ok") or (self.repo.snapshot_time(p, s) or "") <= (cur_t or ""):
+                    continue
+                if mode == "nach_test" and e["status"] != "test_ok":
+                    continue
+                ref = (e.get("test") or {}).get("time") if mode == "nach_test" else e.get("found")
+                if age_days(ref) >= float(pol.get("wait_days", 0)):
+                    cands.append(s)
+            if cands:
+                best = max(cands, key=lambda s: self.repo.snapshot_time(p, s) or "")
+                if self.release_os(pid, best, by="automatisch", mode=mode, allow_untested=True):
+                    done.append(f"{pid} {best}")
+        if not done:
+            self.log.info("Automatische Freigabe: nichts faellig")
+        return done
+
+    # ------------------------------------------------------------ Aufbewahrung
+    def _installed(self):
+        """{(profil, edition, version, repo_kind)} – was auf den Systemen laeuft, bleibt im Repo."""
+        inv = load_state().get("inventory", {})
+        from .config import master_target, repo_kind
+        res = set()
+        systems = list(self.cfg["customers"]) + list(self.cfg.get("lab_systems", []))
+        if self.cfg["master"].get("host"):
+            systems.append(master_target(self.cfg))
+        for t in systems:
+            i = inv.get(t["name"]) or {}
+            if i.get("checkmk") and i.get("profile"):
+                kind = TEST if t.get("role") == "labor" else repo_kind(t)
+                res.add((i["profile"], i.get("edition"), vbase(i["checkmk"]), kind))
+        return res
+
+    def cleanup_checkmk(self):
+        """Checkmk-Versionen je Repo auf die eingestellte Anzahl/Alter begrenzen. Liefert die Anzahl Aenderungen."""
+        ret = self.cfg["retention"]
+        inst = self._installed()
+        d = data()
+        changes = []
+        by_ed = {}
+        for k, e in d["checkmk"].items():
+            if e["status"] != "geloescht":
+                by_ed.setdefault(e["edition"], []).append(e)
+        for ed, lst in by_ed.items():
+            lst.sort(key=lambda e: vparse(e["version"]) or (0,))
+            # ---- Test-Repo
+            r = ret["test"]
+            in_test = [e for e in lst if e.get("in_test", True)]
+            keep = {e["version"] for e in in_test[-int(r["checkmk_versions"]):]} if int(r["checkmk_versions"]) else set()
+            for e in in_test:
+                v = e["version"]
+                prot = e["status"] == "im_test" or any(x[1] == ed and x[2] == v and x[3] == TEST for x in inst)
+                too_old = int(r.get("max_age_days") or 0) and age_days(e["found"]) > int(r["max_age_days"]) \
+                    and e is not in_test[-1]
+                if not prot and (v not in keep or too_old):
+                    changes.append(("test", ed, v))
+            # ---- Freigabe-Repo
+            r = ret["freigabe"]
+            rel = [e for e in lst if e["status"] == "freigegeben"]
+            keep = {e["version"] for e in rel[-int(r["checkmk_versions"]):]} if int(r["checkmk_versions"]) else set()
+            mver = _master_version(self.cfg)
+            for e in rel:
+                v = e["version"]
+                prot = v == mver or any(x[1] == ed and x[2] == v and x[3] == PROD for x in inst)
+                too_old = int(r.get("max_age_days") or 0) and age_days((e.get("release") or {}).get("time")) > \
+                    int(r["max_age_days"]) and e is not rel[-1]
+                if not prot and (v not in keep or too_old):
+                    changes.append(("freigabe", ed, v))
+        if not changes:
+            self.log.info("Checkmk-Pakete: nichts aufzuraeumen")
+            return 0
+        for where, ed, v in changes:
+            self.log.info(f"  Aufbewahrung: Checkmk {v} ({ed}) aus dem {where.capitalize()}-Repo entfernen")
+        if self.dry:
+            return len(changes)
+
+        def fn(dd):
+            for where, ed, v in changes:
+                x = dd["checkmk"].get(cmk_key(ed, v))
+                if not x:
+                    continue
+                if where == "test":
+                    x["in_test"] = False
+                    _hist(x, "test_entfernt", "Aufbewahrung Test-Repo", "automatisch")
+                else:
+                    x["status"] = "archiviert"
+                    _hist(x, "archiviert", "Aufbewahrung Freigabe-Repo", "automatisch")
+        _update(fn)
+        # Ablage: Dateien, die in keinem Repo mehr gebraucht werden, loeschen
+        d = data()
+        deleted = set()
+        for p in self.cfg["os_profiles"].values():
+            for f in self.repo.checkmk_files(p):
+                e = d["checkmk"].get(cmk_key(f["edition"], f["version"]))
+                if e and e.get("in_test") is False and e["status"] != "freigegeben":
+                    self.log.info(f"  {p['id']}: {f['file'].name} aus der Ablage geloescht")
+                    f["file"].unlink(missing_ok=True)
+                    deleted.add(cmk_key(f["edition"], f["version"]))
+            self.repo.ensure_checkmk_repo(p)
+            if p["family"] == "apt":
+                self.repo.aptly("db", "cleanup", quiet=True)
+        if deleted:
+            def fn2(dd):
+                for k in deleted:
+                    e = dd["checkmk"].get(k)
+                    if e and e["status"] != "geloescht":
+                        e["status"] = "geloescht"
+                        _hist(e, "geloescht", "Aufbewahrung – in keinem Repo mehr", "automatisch")
+            _update(fn2)
+        return len(changes)
+
+    def cleanup_os(self, p):
+        """OS-Staende eines Profils je Repo auf die eingestellte Anzahl/Alter begrenzen. Liefert die Anzahl."""
+        ret = self.cfg["retention"]
+        pid = p["id"]
+        cur = {TEST: self.repo.current_snapshot(p, TEST), PROD: self.repo.current_snapshot(p, PROD)}
+        entries = data()["os"].get(pid, {})
+        tkey = lambda s: self.repo.snapshot_time(p, s) or ""   # noqa: E731
+        # ---- Test-Repo: neueste N Staende + aktueller + im Test
+        r = ret["test"]
+        tsnaps = sorted(self.repo.snapshots(p, TEST), key=tkey)
+        keep_t = set(tsnaps[-max(1, int(r["os_snapshots"])):]) | {cur[TEST]} | \
+            {s for s, e in entries.items() if e.get("status") == "im_test"}
+        if int(r.get("max_age_days") or 0):
+            keep_t = {s for s in keep_t if s in (cur[TEST],) or
+                      age_days((entries.get(s) or {}).get("found") or _iso()) <= int(r["max_age_days"])
+                      or entries.get(s, {}).get("status") == "im_test"}
+        # ---- Freigabe-Repo: neueste N freigegebene + aktueller
+        r = ret["freigabe"]
+        rel = sorted([s for s, e in entries.items() if e.get("status") == "freigegeben"] +
+                     ([cur[PROD]] if cur[PROD] else []), key=tkey)
+        rel = list(dict.fromkeys(rel))
+        keep_p = set(rel[-max(1, int(r["os_snapshots"])):]) | {cur[PROD]}
+        if int(r.get("max_age_days") or 0):
+            keep_p = {s for s in keep_p if s == cur[PROD] or
+                      age_days(((entries.get(s) or {}).get("release") or {}).get("time") or _iso())
+                      <= int(r["max_age_days"])}
+        keep_t.discard(None)
+        keep_p.discard(None)
+        dropped = []
+        if p["family"] == "apt":
+            for s in self.repo.snapshots(p, TEST):
+                if s not in keep_t and s not in keep_p:
+                    if self.repo.drop_os_snapshot(p, s, TEST):
+                        dropped.append(s)
+        else:
+            for kind, keep in ((TEST, keep_t), (PROD, keep_p)):
+                for s in self.repo.snapshots(p, kind):
+                    if s not in keep and self.repo.drop_os_snapshot(p, s, kind):
+                        dropped.append(f"{s} ({kind})")
+        if not self.dry:
+            exists = set(self.repo.snapshots(p, TEST)) | set(self.repo.snapshots(p, PROD))
+
+            def fn(d):
+                lst = d["os"].get(pid, {})
+                for s, e in lst.items():
+                    if s not in keep_t and e.get("in_test", True):
+                        e["in_test"] = False
+                    if e.get("status") == "freigegeben" and s not in keep_p:
+                        e["status"] = "archiviert"
+                        _hist(e, "archiviert", "Aufbewahrung Freigabe-Repo", "automatisch")
+                    if s not in exists and e.get("status") != "geloescht":
+                        e["status"] = "geloescht"
+                        _hist(e, "geloescht", "Aufbewahrung", "automatisch")
+                for s in [s for s, e in lst.items()       # geloeschte Eintraege nach 60 Tagen vergessen
+                          if e.get("status") == "geloescht" and age_days(e.get("found")) > 60]:
+                    lst.pop(s, None)
+            _update(fn)
+        if dropped:
+            self.log.info(f"{pid}: {len(dropped)} alte Staende entfernt")
+        self.repo.remember_snapshots()
+        return len(dropped)
+
+    def cleanup_all(self):
+        n = sum(self.cleanup_os(p) for p in self.repo.profiles(only_used=False))
+        if self.cfg["checkmk"].get("repo_cleanup", True):
+            n += self.cleanup_checkmk()
+        return n
+
+    # ------------------------------------------------------------ Umstellung auf zwei Repos (einmalig)
+    def migrate(self):
+        """Ab 0.4.7: das bisherige Repo wird zum Freigabe-Repo, das Test-Repo wird angelegt und befuellt."""
+        st = load_state()
+        if st.get("freigaben_migrated") or self.dry:
+            return True
+        self.log.step("Umstellung auf Test- und Freigabe-Repo (einmalig)")
+        if not keys.ensure_test_key(self.cfg, self.log):
+            self.log.err("Ohne Schluessel fuer das Test-Repo ist die Umstellung nicht moeglich")
+            return False
+        from . import config as _config
+        if not os.environ.get("UMC_NO_SAVE"):
+            cfg_disk = _config.load() or self.cfg
+            cfg_disk["repo"]["test_gpg_key"] = self.cfg["repo"]["test_gpg_key"]
+            _config.save(cfg_disk)
+        self.repo.export_key(TEST)
+        inv_ver = _master_version(self.cfg)
+
+        def fn(d):
+            for p in self.cfg["os_profiles"].values():
+                # Checkmk: alles, was bisher veroeffentlicht war, ist freigegeben
+                for f in self.repo.checkmk_files(p):
+                    k = cmk_key(f["edition"], f["version"])
+                    e = d["checkmk"].setdefault(k, {"edition": f["edition"], "version": f["version"], "found": _iso(),
+                                                    "status": "freigegeben", "files": {}, "in_test": True,
+                                                    "test": None, "release": {"time": _iso(), "by": "automatisch",
+                                                                              "mode": "uebernommen",
+                                                                              "comment": "Stand vor 0.4.7"}})
+                    e["files"][p["id"]] = {"name": f["file"].name, "sha256": sha256(f["file"])}
+                    if not e.get("history"):
+                        _hist(e, "freigegeben", "uebernommen aus dem bisherigen Repo", "automatisch")
+                # OS: der bisher veroeffentlichte Stand ist freigegeben
+                cur = self.repo.current_snapshot(p, PROD)
+                if cur:
+                    lst = d["os"].setdefault(p["id"], {})
+                    e = lst.setdefault(cur, {"profile": p["id"], "snapshot": cur, "found": _iso(), "in_test": True,
+                                             "summary": {}, "test": None})
+                    e["status"] = "freigegeben"
+                    e["release"] = {"time": _iso(), "by": "automatisch", "mode": "uebernommen",
+                                    "comment": "Stand vor 0.4.7"}
+                    _hist(e, "freigegeben", "uebernommen aus dem bisherigen Repo", "automatisch")
+        _update(fn)
+        ok = True
+        for p in self.cfg["os_profiles"].values():
+            cur = self.repo.current_snapshot(p, PROD)
+            if p["family"] != "apt" and cur and not (self.repo.pub(TEST) / "rpm" / p["id"] / "snapshots" / cur).exists():
+                src = self.repo.pub(PROD) / "rpm" / p["id"] / "snapshots" / cur
+                dest = self.repo.pub(TEST) / "rpm" / p["id"] / "snapshots" / cur
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                from .common import run
+                run(["cp", "-al", str(src), str(dest)], self.log)
+                self.repo._sign_repomd(dest, TEST)
+                self.repo._sign_repomd(src, PROD)
+            if cur and not self.repo.current_snapshot(p, TEST):
+                ok = self.repo.publish_os(p, cur, TEST) and ok
+            ok = self.repo.ensure_checkmk_repo(p) and ok
+        if ok:
+            update_state(lambda s: s.update({"freigaben_migrated": _iso()}))
+            self.log.ok("Test-Repo angelegt; bisheriger Inhalt gilt als freigegeben (Freigabe-Repo)")
+            if inv_ver:
+                self.log.info(f"  Checkmk-Version des Masters: {inv_ver}")
+        return ok
+
+    # ------------------------------------------------------------ Uebersicht
+    def overview(self):
+        """Daten fuer Menue, CLI und Weboberflaeche."""
+        d = data()
+        cm = sorted(d["checkmk"].values(), key=lambda e: (e["edition"], vparse(e["version"]) or (0,)), reverse=True)
+        os_ = {}
+        for pid, lst in d["os"].items():
+            p = self.repo.profile(pid)
+            if not p:
+                continue
+            os_[pid] = sorted(lst.values(), key=lambda e: self.repo.snapshot_time(p, e["snapshot"]) or "",
+                              reverse=True)
+        pol = {"checkmk": release_policy(self.cfg, "checkmk")}
+        for pid in self.cfg["os_profiles"]:
+            pol[pid] = release_policy(self.cfg, pid)
+            pol[pid]["lab"] = self.has_lab(pid)
+        pol["checkmk"]["lab"] = self.lab_checkmk_possible()
+        return {"checkmk": cm, "os": os_, "policy": pol,
+                "current": {pid: {"test": self.repo.current_snapshot(p, TEST),
+                                  "freigabe": self.repo.current_snapshot(p, PROD)}
+                            for pid, p in self.cfg["os_profiles"].items()}}
+
+
+def forget_checkmk(repo, edition, ver, pid):
+    """Nach dem Loeschen einer Datei: Profil aus dem Eintrag entfernen (ohne Dateien -> 'geloescht')."""
+    if repo.dry:
+        return
+
+    def fn(d):
+        e = d["checkmk"].get(cmk_key(edition, ver))
+        if not e:
+            return
+        e.get("files", {}).pop(pid, None)
+        if not e.get("files"):
+            e["status"] = "geloescht"
+            _hist(e, "geloescht", "manuell geloescht")
+    _update(fn)
+
+
+def short_status(e):
+    s = STATUS.get(e.get("status"), e.get("status") or "?")
+    if e.get("status") == "freigegeben" and e.get("release"):
+        r = e["release"]
+        s += f" {r.get('time', '')[:10]} ({MODES.get(r.get('mode'), r.get('mode'))}, {r.get('by')})"
+    elif e.get("test") and e.get("status") in ("test_ok", "test_fehler"):
+        s += f" {e['test'].get('time', '')[:10]}"
+    return s
+
+
+def summary_text(e):
+    s = e.get("summary") or {}
+    if not s or not s.get("base"):
+        return ""
+    t = f"{s.get('changed', 0)} geaendert, {s.get('added', 0)} neu, {s.get('removed', 0)} entfernt"
+    return t + (", neuer Kernel" if s.get("kernel") else "")
+
+
+def fmt_snapshot(name):
+    m = re.search(r"(\d{8})-(\d{4,6})$", name or "")
+    if not m:
+        return name or "–"
+    d, t = m.groups()
+    return f"{d[6:8]}.{d[4:6]}.{d[:4]} {t[:2]}:{t[2:4]}"

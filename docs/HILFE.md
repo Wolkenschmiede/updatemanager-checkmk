@@ -366,6 +366,11 @@ automatisch per Admin-Login (scp + sudo) oder von Hand ausgeführt werden und l�
 | `updatemanager-checkmk checkmk-import DATEI` | Checkmk-Paket von Hand aufnehmen – nur mit gültiger Signatur (`--profile ID`) |
 | `updatemanager-checkmk verify-repo` | Herstellersignaturen aller Pakete prüfen (Checkmk-Pakete, veröffentlichte rpm-Stände) |
 | `updatemanager-checkmk vendor-keys` | Herstellerschlüssel der rpm-Spiegel anzeigen; `vendor-keys import PROFIL QUELLE`, `vendor-keys reset PROFIL` |
+| `updatemanager-checkmk releases` | Inhalt von Test- und Freigabe-Repo mit Status und Regeln |
+| `updatemanager-checkmk release checkmk VERSION` / `release os PROFIL [STAND]` | freigeben (`--kommentar`, `--ohne-test`) |
+| `updatemanager-checkmk revoke checkmk VERSION` / `revoke os PROFIL` | Freigabe zurückziehen |
+| `updatemanager-checkmk test-result …` | Testergebnis von Hand eintragen (siehe „Test-Repo und Freigabe-Repo“) |
+| `updatemanager-checkmk auto-release` | automatische Freigaben jetzt prüfen |
 | `updatemanager-checkmk checkmk-list` | Checkmk-Pakete im Repo mit Nutzung („behalten“ / „entbehrlich“) |
 | `updatemanager-checkmk checkmk-delete 2.5.0p12` | Checkmk-Paket löschen (`--profile ubuntu-noble`, `--edition community`) |
 | `updatemanager-checkmk checkmk-cleanup` | alle entbehrlichen Checkmk-Pakete löschen |
@@ -460,10 +465,11 @@ Fensterende übrig sind, wird kein neues System mehr begonnen. Laufende Updates 
 
 **Täglicher Repo-Sync** (Standard 05:30):
 Er erfasst alle Systeme, sucht neue Checkmk-Patches **und** Major-Versionen (alle neueren Zweige),
-lädt sie für jedes vorkommende Betriebssystem ins Repo (nur mit gültiger GPG-Signatur von Checkmk, über die
-Quarantäne – siehe „Signaturprüfung“), prüft den vorhandenen Bestand erneut
-und spiegelt die OS-Pakete. Installiert wird dabei nichts.
-Dabei entsteht jedes Mal ein datierter Repo-Stand (Snapshot), der für einen Rollback erhalten bleibt.
+lädt sie für jedes vorkommende Betriebssystem ins **Test-Repo** (nur mit gültiger GPG-Signatur von Checkmk, über
+die Quarantäne – siehe „Signaturprüfung“), prüft den vorhandenen Bestand erneut und spiegelt die OS-Pakete
+ins Test-Repo. Danach prüft er die automatischen Freigaben und räumt nach den Aufbewahrungsregeln auf.
+Installiert wird dabei nichts. Jeder geänderte Spiegel ergibt einen datierten Stand (Snapshot) – siehe
+„Test-Repo und Freigabe-Repo“.
 
 ---
 
@@ -513,6 +519,98 @@ nicht an echten Systemen geprüft.
 
 **Zurück auf eine ältere Version** (Downgrade) unterstützt Checkmk nur eingeschränkt. Der Weg zurück ist das
 Backup der Site, das vor jedem Update angelegt wird (`~svc-update/updatemanager-backups/`, die letzten 3 je Site).
+
+---
+
+## Test-Repo und Freigabe-Repo
+
+Neue Pakete kommen nicht mehr direkt zu den Kunden. Der tägliche Sync legt sie ins **Test-Repo (Repo 1)**;
+zu den Kunden kommt nur, was im **Freigabe-Repo (Repo 2)** liegt.
+
+| | Test-Repo (Repo 1) | Freigabe-Repo (Repo 2) |
+|---|---|---|
+| Inhalt | alles, was der Sync neu findet (Herstellersignatur geprüft) | nur freigegebene Checkmk-Versionen und OS-Stände |
+| signiert mit | Test-Schlüssel | Freigabe-Schlüssel (der bisherige Repo-Schlüssel) |
+| wer bekommt es | Labor-Systeme und Systeme im Kanal „Sofort“ | Kunden und Master im Kanal „Freigegeben“ (Standard) |
+| auf dem Update-Server | `/srv/repo/aptly/public/test/`, nginx nur `127.0.0.1:8081` | `/srv/repo/aptly/public/`, nginx Port 80 |
+
+Ein System im Kanal „Freigegeben“ vertraut nur dem Freigabe-Schlüssel. Pakete aus dem Test-Repo würde seine
+Paketverwaltung ablehnen – auch wenn jemand die Quelle falsch einträgt.
+
+### Ablauf
+
+1. **Sync** (täglich): neue Checkmk-Version bzw. neuer OS-Stand → Test-Repo, Status *neu*. Unverändert gebliebene
+   Spiegel erzeugen keinen neuen Stand.
+2. **Test**: Labortest (Etappe 3) oder von Hand – `updatemanager-checkmk test-result …` bzw. Menü **f → 4**.
+3. **Freigabe**: manuell (Menü **f**, Befehl `release`) oder automatisch nach den Regeln. Dabei wird geprüft:
+   gültige Herstellersignatur **und** genau die getestete Datei (SHA256). Danach liegt sie im Freigabe-Repo,
+   signiert mit dem Freigabe-Schlüssel, und unter `freigaben/` steht ein signiertes Freigabe-Protokoll
+   (wer, wann, Test, Kommentar).
+4. **Wartungsfenster**: Kunden im Kanal „Freigegeben“ bekommen den Stand des Freigabe-Repos.
+
+### Regeln für die automatische Freigabe (Menü **f → 6**)
+
+| Regel | Bedeutung |
+|---|---|
+| `manuell` | nur per Freigabe im Menü, in der Weboberfläche oder mit `release` (Standard für Checkmk) |
+| `nach_test` | automatisch, sobald der Labortest bestanden ist – nach der Wartezeit (Standard für OS) |
+| `ungetestet` | automatisch ohne Test nach der Wartezeit – wie bis Version 0.4.6 |
+
+- **Wartezeit** (Tage, 0 = sofort): Hersteller ziehen fehlerhafte Releases oft innerhalb von 1–2 Tagen zurück;
+  außerdem lässt sich eine automatische Freigabe in dieser Zeit noch verhindern.
+- **Ohne Labor-System**: Gibt es für ein Betriebssystem kein Labor-System, gilt bei `nach_test` die Einstellung
+  „ohne Labor“ (`manuell` oder `ungetestet`).
+- **Je Betriebssystem** lassen sich abweichende Regeln setzen (z. B. Rocky ungetestet, Ubuntu nach Test).
+- **Major-Versionen** von Checkmk werden standardmäßig nie automatisch freigegeben.
+- Geprüft wird nach jedem Repo-Sync und zu Beginn jedes Wartungslaufs (oder `auto-release`).
+
+### Kanäle (je Kunde und für den Master)
+
+| Kanal | bekommt | Schlüssel auf dem System |
+|---|---|---|
+| Freigegeben (Standard) | Freigabe-Repo | nur Freigabe-Schlüssel |
+| Sofort | Test-Repo – neue Pakete ungetestet im nächsten Wartungsfenster | Freigabe- und Test-Schlüssel |
+
+Auch im Kanal „Sofort“ werden alle Signaturen geprüft. Der **Master** bekommt Checkmk nie neuer als die Remote
+Sites – auch im Kanal „Sofort“ höchstens die Version, die alle Remote Sites nach dem Lauf haben.
+Kanal ändern: Menü **2** (Kunde bearbeiten) bzw. **3 → 1**, danach die Vorbereitung erneut ausführen (andere
+Schlüssel). Die Vorprüfung meldet, wenn die Schlüssel auf einem System nicht zum Kanal passen.
+
+### Von Hand
+
+| Aufgabe | Befehl (oder Menü **f**) |
+|---|---|
+| Inhalt beider Repos mit Status | `updatemanager-checkmk releases` |
+| Checkmk-Version freigeben | `release checkmk 2.5.0p15 [--kommentar "…"] [--ohne-test]` |
+| OS-Stand freigeben | `release os ubuntu-noble [STAND]` (ohne STAND: aktueller Stand im Test-Repo) |
+| Testergebnis eintragen | `test-result checkmk 2.5.0p15 ok --kommentar "Labor ok"`, `test-result os PROFIL STAND fehler` |
+| Freigabe zurückziehen | `revoke checkmk 2.5.0p15` · `revoke os ubuntu-noble` (zurück auf den vorherigen Stand) |
+| Paket selbst getestet direkt freigeben | `checkmk-import DATEI --repo freigabe --kommentar "…"` |
+
+Ohne bestandenen Test fragt das Menü nach; der Befehl verlangt `--ohne-test`.
+
+### Aufbewahrung (Menü **f → 7**)
+
+| | Test-Repo | Freigabe-Repo |
+|---|---|---|
+| Checkmk-Versionen je Edition | 3 | 10 |
+| OS-Stände je Betriebssystem | 10 | 30 |
+| Höchstalter (Tage, 0 = keins) | 30 | 0 |
+
+Die ältesten Einträge werden zuerst entfernt. **Nie** entfernt werden: der aktuelle Stand eines Repos, Versionen,
+die auf einem System installiert sind (Test-Repo: Kanal Sofort/Labor; Freigabe-Repo: alle anderen und der Master),
+und alles, was gerade getestet wird. Eine Datei verlässt die Ablage erst, wenn kein Repo sie mehr braucht.
+
+### Umstellung von 0.4.6
+
+Beim ersten Repo-Sync oder Wartungslauf nach dem Update (oder mit `releases`/`release`) passiert einmalig:
+der bisherige Inhalt gilt als freigegeben und bleibt im Freigabe-Repo, der Test-Schlüssel wird erzeugt und das
+Test-Repo angelegt. **Kunden im Kanal „Freigegeben“ brauchen nichts** – Adresse und Schlüssel bleiben.
+Für Labor-Systeme und den Kanal „Sofort“: einmal **System einrichten** (Menü **9 → 2**, legt den nginx-Port des
+Test-Repos an) und die betroffenen Systeme neu vorbereiten.
+
+Achtung Standardregeln: Checkmk wird nur noch manuell freigegeben, OS-Stände nach Labortest – ohne Labor-System
+manuell. Wer das bisherige Verhalten will: Menü **f → 6** → `ungetestet`, Wartezeit 0.
 
 ---
 
@@ -599,8 +697,8 @@ Checkmk-Versionen, die keine Site mehr nutzt. Ein Rollback ist davon nicht betro
 beim fehlgeschlagenen Update, also vorher. Ausschalten: Einstellung „alte Checkmk-Versionen auf den Systemen
 entfernen“.
 
-**Alte OS-Stände.** Je Betriebssystem bleiben die letzten 8 Repo-Stände erhalten (Einstellung), ältere werden
-beim Sync automatisch gelöscht.
+**Ab 0.4.7** gelten für beide Repos eigene Aufbewahrungsregeln (Anzahl und Höchstalter je Repo) – siehe
+„Test-Repo und Freigabe-Repo“. Die Tabelle oben erklärt die Spalte „Grund“ in der Paketliste.
 
 ---
 
@@ -765,7 +863,8 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 | 3 Master | bearbeiten, REST-API testen, vorbereiten, testen |
 | 4 Zeitplan | Wartungsfenster (Tage, Uhrzeit, Zeitzone), Parallelität, Downtime-Dauer, Timer an/aus |
 | 5 SSH & Tunnel | Service-User, Schlüssel, Jumphost, Tunnel- und Repo-Port |
-| 6 Repository | synchronisieren, Systeme erfassen, Repo-Stände/Rollback je OS, Checkmk-Versionen, Betriebssysteme/Spiegel, Einstellungen, 9 Checkmk-Pakete anzeigen/löschen/bereinigen |
+| 6 Repository | synchronisieren, Systeme erfassen, OS-Stände (Freigabe/Rollback), Checkmk-Versionen, Betriebssysteme/Spiegel/Herstellerschlüssel, Einstellungen, 9 Checkmk-Pakete anzeigen/löschen |
+| f Freigaben | Übersicht beider Repos, Checkmk-Version bzw. OS-Stand freigeben, Testergebnis eintragen, Freigabe zurückziehen, Regeln, Aufbewahrung |
 | 7 Updates | Vorprüfung, OS-/Checkmk-Update aller Systeme, kompletter Lauf, Edition wechseln |
 | 8 Logs | Protokolle der Läufe |
 | 9 System | Update-Server prüfen/einrichten, Assistent |
@@ -793,6 +892,8 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 └── vorbereitung/               erzeugte Vorbereitungs-Skripte                   – nicht im Git
 
 /srv/repo/aptly/                aptly-Datenbank, Paket-Pool, veröffentlichtes Repo (public/)
+/srv/repo/aptly/public/         Freigabe-Repo (Repo 2): Spiegel, checkmk/, rpm/, freigaben/ (signierte Protokolle)
+/srv/repo/aptly/public/test/    Test-Repo (Repo 1), gleicher Aufbau
 /srv/repo/aptly/public/rpm/     rpm-Spiegel je Profil (current -> Snapshot) und Checkmk-rpm-Repos
 /srv/repo/rpm-mirror/           Arbeitsverzeichnis der rpm-Spiegel
 /srv/repo/checkmk/<profil>/     geprüfte Checkmk-Pakete je Betriebssystem (Ablage)
@@ -800,7 +901,8 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 state/vendor-keys/<profil>/     Signaturschlüssel der Hersteller für die rpm-Spiegel
 state/sigcache/                 bereits geprüfte rpm-Pakete (Name, Größe, Zeit)
 ~/.ssh/svc-update               SSH-Schlüssel des Update-Servers
-~/.config/updatemanager-checkmk/       Secrets (Automation-Secret, Download-Zugang, Teams, Web-Benutzer, Zertifikat)
+~/.config/updatemanager-checkmk/       Secrets (Automation-Secret, Download-Zugang, Teams, Web-Benutzer, Zertifikat,
+                                       Passphrasen der Repo-Schlüssel: repo-key-passphrase, test-key-passphrase)
 /etc/systemd/system/updatemanager-checkmk-*.{service,timer}   Zeitplan
 /etc/systemd/system/updatemanager-checkmk-web.service         Weboberfläche (optional)
 ```
@@ -850,7 +952,10 @@ Danach neu installieren wie im Schnellstart beschrieben.
 - `svc-update` hat nur sudo auf `apt-get`, `omd` und `reboot` und meldet sich nur per Schlüssel an.
   Hinweis: `omd` und `apt-get` sind trotzdem mächtig. Der Schutz liegt vor allem am Schlüssel.
 - Die Satelliten öffnen **keine** Verbindung nach außen. Der Tunnel besteht nur während eines Laufs.
-- Das Repo ist mit einem eigenen GPG-Schlüssel signiert. Ins Repo kommen nur Pakete mit gültiger Signatur des Herstellers (Checkmk, rpm-Distributionen) bzw. aus signierten Release-Dateien (apt) – siehe „Signaturprüfung“.
+- Zwei eigene GPG-Schlüssel: Test-Repo und Freigabe-Repo. Neue Schlüssel bekommen eine zufällige Passphrase im
+  Secrets-Verzeichnis. Ein Freigabe-Schlüssel aus einer Version vor 0.4.7 bleibt ohne Passphrase (sonst müssten alle
+  Systeme neu vorbereitet werden).
+- Kunden im Kanal „Freigegeben“ vertrauen nur dem Freigabe-Schlüssel und bekommen nur Freigegebenes. Ins Repo kommen nur Pakete mit gültiger Signatur des Herstellers (Checkmk, rpm-Distributionen) bzw. aus signierten Release-Dateien (apt) – siehe „Signaturprüfung“.
 - Secrets liegen nur in `~/.config/updatemanager-checkmk/` (Rechte 600), nie in `conf/` oder im Git.
 
 ---
@@ -872,6 +977,9 @@ Danach neu installieren wie im Schnellstart beschrieben.
 | „Major … blockiert“ | Grund steht dabei: OS wird von der neuen Version nicht unterstützt (OS-Upgrade nötig), Mindest-Patchstand nicht erreicht, Site auf anderem Zweig, falsche Edition |
 | „Kein aktives Repo-Profil“ | System neu erfasst, aber Spiegel noch nicht synchronisiert (Menü 6 → 1) oder Profil deaktiviert/ohne URLs (Menü 6 → 7) |
 | rpm-Spiegel schlägt fehl | `dnf`/`createrepo_c`/`rpmkeys` installiert (Menü 9 → 2)? Repo-URL erreichbar? Bei RHEL/SLES Zugangsdaten/Token |
+| „nicht im Freigabe-Repo“ / „noch nicht freigegeben“ | Version bzw. Stand liegt nur im Test-Repo – freigeben (Menü f) oder Regeln prüfen (Menü f → 6) |
+| Vorprüfung: „vertraut dem Test-Repo nicht“ | System im Kanal Sofort/Labor, aber mit altem Vorbereitungs-Skript – Vorbereitung erneut ausführen |
+| Test-Repo per HTTP nicht erreichbar | nginx kennt den Port des Test-Repos noch nicht – Menü 9 → 2 (System einrichten) |
 | `SIGNATUR UNGUELTIG` | Datei wurde abgelehnt (Teams-Meldung, `quarantaene/abgelehnt/`). Ursache: beschädigter Download, neuer Herstellerschlüssel oder Manipulation. Der bisherige Stand bleibt aktiv; der nächste Sync lädt neu |
 | „kein Signaturschluessel des Herstellers hinterlegt“ | rpm-Profil ohne Schlüssel – `vendor-keys import PROFIL DATEI` (siehe „Signaturprüfung“) |
 | „unbekannter Fingerabdruck“ | Der geladene Schlüssel passt nicht zum festgehaltenen. Auf der Seite des Herstellers prüfen, dann bewusst importieren |
@@ -883,7 +991,7 @@ Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 8) · Timer: `systemctl li
 
 ---
 
-## Grenzen (Stand 0.4.6)
+## Grenzen (Stand 0.4.7)
 
 - **OS-Release-Upgrades** (z. B. Ubuntu 22.04 → 24.04) bleiben manuell.
 - Debian, EL-Familie und SUSE sind eingebaut, aber noch nicht an echten Systemen getestet.

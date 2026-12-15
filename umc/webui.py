@@ -483,7 +483,7 @@ def repo_view(cfg, fresh=False, busy=False):
         snaps, cur = None, None
         if live:
             try:
-                snaps, cur = repo.snapshots(p), repo.current_snapshot(p)
+                snaps, cur = repo.snapshots(p, "test"), repo.current_snapshot(p, "freigabe")
             except Exception:
                 snaps = None
             if p["family"] == "apt" and not snaps and cached.get(p["id"], {}).get("snapshots"):
@@ -510,7 +510,8 @@ def repo_view(cfg, fresh=False, busy=False):
             "snapshots_live": live, "snapshots_time": cached.get("time"),
             "checkmk_bytes": sum(u["size"] for u in usage),
             "settings": {"edition": cfg["checkmk"]["edition"], "repo_cleanup": cfg["checkmk"].get("repo_cleanup", True),
-                         "filter_mode": cfg["repo"]["filter_mode"], "keep_snapshots": cfg["repo"]["keep_snapshots"],
+                         "filter_mode": cfg["repo"]["filter_mode"],
+                         "keep_snapshots": cfg["retention"]["freigabe"]["os_snapshots"],
                          "major_download": cfg["checkmk"].get("major_download", True),
                          "auto_patch": cfg["checkmk"].get("auto_patch", True)},
             "last_sync": st.get("last_sync"), "repo_sync": st.get("repo_sync_result"),

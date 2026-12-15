@@ -1,5 +1,6 @@
 """SSH zu Master und Satelliten – optional mit Reverse-Tunnel zum Repo."""
 from .common import dim, expand, run
+from .config import repo_kind
 
 
 class Remote:
@@ -20,8 +21,11 @@ class Remote:
             a += ["-J", jump]
         if tunnel:
             # Satellit:127.0.0.1:<tunnel_port>  ->  Update-Server:<listen_host>:<listen_port>
+            # Kanal 'Freigabe' -> Freigabe-Repo (listen_port), Kanal 'Sofort' und Labor -> Test-Repo (test_listen_port)
+            port = r.get("test_listen_port", 8081) if repo_kind(t) == "test" else r["listen_port"]
+            host = "127.0.0.1" if repo_kind(t) == "test" else r["listen_host"]
             a += ["-o", "ExitOnForwardFailure=yes",
-                  "-R", f"{r['tunnel_port']}:{r['listen_host']}:{r['listen_port']}"]
+                  "-R", f"{r['tunnel_port']}:{host}:{port}"]
         a.append(f"{s['user']}@{t['host']}")
         return a
 
