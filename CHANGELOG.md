@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.6.1
+
+- OS-Upgrade: Der automatische Labortest läuft, sobald es die **Checkmk-Version des Labors** für das neue OS gibt.
+  Fehlt eine Version nur für Kunden oder den Master (z. B. 2.5.0 für Ubuntu 26.04), steht das als Hinweis beim
+  Upgrade-Weg – deren eigenes Upgrade bleibt gesperrt, bis sie auf einer Version sind, die es für beide gibt.
+
 ## 0.6.0
 
 - **OS-Upgrades (neue Major-Version des Betriebssystems)** wie bei Checkmk: Repo 1 → Labortest → deine Prüfung →

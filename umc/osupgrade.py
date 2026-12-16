@@ -273,6 +273,13 @@ def hidden_target(cfg, pid):
 
 def text(cfg, e):
     """Kurzer Satz zum Stand eines Upgrade-Wegs (für Menü, Weboberfläche, Teams)."""
+    t = _text(cfg, e)
+    if e.get("hint") and e.get("status") in ("neu", "im_test", "test_ok", "test_fehler", "freigegeben"):
+        t += f" · Hinweis: {e['hint']}"
+    return t
+
+
+def _text(cfg, e):
     st = e.get("status")
     if st == "nicht_moeglich":
         return e.get("reason") or "nur von Hand"
@@ -413,23 +420,34 @@ class OsUpgrade:
                 except Exception as ex:
                     self.log.warn(f"  Checkmk {v} für {tp['id']}: {ex}")
                     res[v] = "fehler"
-            note = self._note(e, snap, res)
+            labs = self._labs(e["from"])
+            lab_v = {vbase((inv.get(t["name"]) or {}).get("checkmk") or "") for t in labs} - {None}
+            note = self._note(e, snap, res, labs, lab_v)
+            # fehlt eine Version nur für Kunden/Master: Hinweis, der Labortest läuft trotzdem
+            miss = sorted((v for v, s in res.items() if s != "ok" and v not in lab_v), key=lambda v: vparse(v) or (0,))
+            users = sorted(n for n, i in inv.items() if i.get("profile") == e["from"] and n not in {t["name"] for t in labs}
+                           and vbase(i.get("checkmk") or "") in miss)
+            hint = (f"Checkmk {', '.join(miss)} gibt es (noch) nicht für {e['to_label']} – "
+                    f"{', '.join(users) or 'diese Sites'} vorher auf eine Version bringen, die es für beide gibt"
+                    ) if miss else ""
             if not self.dry:
-                def fn(d, k=key, snap=snap, res=res, note=note):
+                def fn(d, k=key, snap=snap, res=res, note=note, hint=hint):
                     x = d.get(k)
                     if x:
                         x["snapshot"], x["checkmk"], x["note"] = snap or x.get("snapshot"), res, note
+                        x["hint"] = hint
                 _upd(fn)
 
-    def _note(self, e, snap, cmk):
+    def _note(self, e, snap, cmk, labs, lab_v):
+        """Was den Labortest verhindert (leer = er kann laufen)."""
         if not snap:
             return "Ziel-OS wird beim nächsten Repo-Sync gespiegelt"
-        miss = [v for v, s in cmk.items() if s != "ok"]
-        if miss:
-            return f"Checkmk {', '.join(miss)} gibt es (noch) nicht für {e['to_label']} – Sites vorher auf eine " \
-                   "Version bringen, die es für beide gibt"
-        if not self._labs(e["from"]):
+        if not labs:
             return f"kein Labor-System mit {e['from_label']} (Menü 2 → l) – sonst nur bewusst ohne Test freigeben"
+        miss = sorted(v for v in lab_v if cmk.get(v) != "ok")
+        if miss:
+            return f"Checkmk {', '.join(miss)} (Labor) gibt es (noch) nicht für {e['to_label']} – Labor-Site vorher " \
+                   "auf eine Version bringen, die es für beide gibt"
         return ""
 
     def _labs(self, pid):

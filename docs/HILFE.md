@@ -830,7 +830,8 @@ Nur Ubuntu ist im Labor erprobt; die anderen Wege sind eingebaut, aber noch nich
 
 - **Checkmk:** Die installierte Version muss es genau so für das neue OS geben (z. B. Ubuntu 26.04 ab Checkmk
   2.5.0p1). Fehlt sie, steht das beim Upgrade-Weg („Checkmk 2.5.0 gibt es (noch) nicht für …“) – vorher Checkmk
-  auf eine Version bringen, die es für beide Betriebssysteme gibt.
+  auf eine Version bringen, die es für beide Betriebssysteme gibt. Für den Labortest zählt nur die Version des
+  Labors; fehlt eine Version nur bei Kunden, läuft der Labortest trotzdem, deren Upgrade bleibt bis dahin gesperrt.
 - **Labor:** ein Labor-System mit dem alten OS. Nach dem Test läuft es auf dem neuen OS – für Tests des alten OS
   danach ein zweites Labor-System anlegen oder einen Snapshot zurückspielen. Mehrere Labor-Systeme mit
   verschiedenen Betriebssystemen sind möglich (Menü **2 → l**); getestet wird jeweils auf dem passenden.
@@ -1333,7 +1334,7 @@ Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 6) · Timer: `systemctl li
 
 ---
 
-## Grenzen (Stand 0.6.0)
+## Grenzen (Stand 0.6.1)
 
 - **OS-Upgrades:** nur der Ubuntu-Weg ist im Labor erprobt. Debian, Leapp (RHEL, Oracle, AlmaLinux, CentOS Stream)
   und openSUSE Leap sind eingebaut, aber ungetestet. Rocky Linux und SLES 15 → 16 nur von Hand. Ein OS-Upgrade

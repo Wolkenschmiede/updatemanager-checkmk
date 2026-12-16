@@ -1,6 +1,6 @@
 # updatemanager-checkmk – Programmbeschreibung
 
-Zentrale Updates für Checkmk-Satelliten · Stand: Version 0.6.0
+Zentrale Updates für Checkmk-Satelliten · Stand: Version 0.6.1
 
 ---
 
