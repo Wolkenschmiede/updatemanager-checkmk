@@ -739,7 +739,7 @@ OS-Pakete lassen sich nicht zurückdrehen; dafür sorgt der nächste OS-Stand.
 | alles Offene testen | **f → 2** | `updatemanager-checkmk labtest` |
 | eine Checkmk-Version | **f → 2** | `labtest checkmk 2.5.0p15` (`--produktiv`: vorher auf den Produktivstand zurücksetzen) |
 | einen OS-Stand | **f → 2** | `labtest os ubuntu-noble [STAND]` |
-| Labor-Site zurücksetzen | **f → r** | `lab-reset [vorher\|produktiv\|VERSION] [--only NAME]` |
+| Labor-Site zurücksetzen | **f → r** | `lab-reset [ZIEL] [--only NAME]` (ZIEL: vorher, produktiv oder eine Version) |
 | Labor-Systeme und letzte Tests | **2** | `lab-systems` |
 | Testergebnis ohne Labor eintragen | **f → 3** | `test-result …` (Kapitel „Repo 1 (Test) und Repo 2 (Freigabe)“) |
 
