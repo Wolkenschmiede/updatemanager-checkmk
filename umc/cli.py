@@ -30,6 +30,7 @@ Befehle:
   check                  Vorprüfung aller Systeme (SSH, sudo, Zeit, Tunnel, Platz)
   repo-sync              Checkmk-Versionen prüfen/laden + Ubuntu-Repo synchronisieren
   inventory              Systeme erfassen: OS, Version, offene Updates, Checkmk, Paketlisten
+  refresh                Aktualisieren: Vorprüfung + Systeme erfassen (wie Hauptmenü a)
   update-os              OS-Updates (Kunden, danach Master)
   update-checkmk         Checkmk-Updates (Remote Sites, danach Master)
   maintenance            Wartungslauf (läuft nur im Wartungsfenster, außer mit --force)
@@ -552,6 +553,7 @@ def main(argv):
         jobs = {
             "check": ("check", lambda u, r, a, rp, lg: u.check_all(only)),
             "inventory": ("erfassen", lambda u, r, a, rp, lg: u.inventory_all(only, pending=True)),
+            "refresh": ("erfassen", lambda u, r, a, rp, lg: u.refresh_all(only)),
             "package-lists": ("erfassen", lambda u, r, a, rp, lg: u.inventory_all(only)),
             "repo-sync": ("repo-sync", lambda u, r, a, rp, lg: repo_sync(cfg, lg, r, a, rp, u)),
             "update-os": ("update-os", lambda u, r, a, rp, lg: u.os_update_all(only, not flags["--no-master"])),

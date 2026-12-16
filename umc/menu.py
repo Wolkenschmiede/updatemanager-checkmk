@@ -1194,7 +1194,10 @@ MAIN_HELP = [
     "  3  Updates jetzt  – sofort aktualisieren statt auf das Wartungsfenster zu warten",
     "  4  Zeitplan       – wann das Wartungsfenster ist und wann täglich der Repo-Sync läuft",
     "  5  Einstellungen  – Repository/Spiegel, SSH, Benachrichtigungen, Weboberfläche, Update-Server",
-    "Oben steht immer, was auf dich wartet und wann das nächste Wartungsfenster ist.",
+    "Oben steht immer, was auf dich wartet und wann das nächste Wartungsfenster ist. Die Liste wird bei",
+    "jeder Rückkehr ins Hauptmenü neu gelesen (Enter zeigt sie neu an). a) Aktualisieren prüft dazu alle",
+    "Systeme per SSH (Vorprüfung) und liest den Stand neu ein – Fehler, die nur an der Vorprüfung lagen",
+    "(z. B. falsche Uhrzeit), verschwinden danach.",
     "Alles geht auch im Browser (Weboberfläche) und als Befehl: updatemanager-checkmk -h",
 ]
 
@@ -1245,6 +1248,7 @@ def _main_choice(ctx, info, n_open=0):
         ("5", "Einstellungen", "Repository, SSH, Benachrichtigungen, Weboberfläche, Update-Server"),
         ("6", "Logs", "Protokolle aller Läufe"),
         (None, ""),
+        ("a", "Aktualisieren", "alle Systeme prüfen und den Stand neu einlesen"),
         ("h", "Hilfe", "ausführliche Anleitung nach Kapiteln"),
         ("t", f"Testmodus {'ausschalten' if ctx.dry else 'einschalten'}", "zeigt nur, was passieren würde"),
         *([] if n_open else [("e", "Einrichtung / Checkliste", "")]),
@@ -1271,7 +1275,9 @@ def main_menu(ctx, show_help):
                 return 0
             {"1": status_view, "2": systems_menu, "3": updates_menu, "4": schedule_menu,
              "5": settings_menu, "6": logs_menu, "f": releases_menu}.get(k, lambda c: None)(ctx)
-            if k == "e":
+            if k == "a":
+                _run_logged(ctx, "erfassen", lambda lg, r, a, rp, u: u.refresh_all())
+            elif k == "e":
                 setup_menu(ctx)
             elif k == "t":
                 ctx.dry = not ctx.dry

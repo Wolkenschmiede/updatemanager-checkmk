@@ -66,6 +66,17 @@ def _stream_state(cfg, stream, e, has_lab):
     return effective_mode(cfg, stream, e, has_lab)
 
 
+def resolved_by_check(failure, check):
+    """Ein Lauf, der nur an der Vorprüfung gescheitert ist (z. B. Uhrzeit, SSH), gilt als erledigt, sobald eine
+    spätere Vorprüfung dieses Systems erfolgreich war. Echte Update-Fehler bleiben bis zum nächsten erfolgreichen
+    Lauf derselben Art stehen."""
+    if not check or not check.get("ok"):
+        return False
+    if not str(failure.get("msg") or "").startswith("Vorprüfung"):
+        return False
+    return str(check.get("time") or "") > str(failure.get("time") or "")
+
+
 def todo(cfg):
     """'Wartet auf dich': [{'level': bad|warn|info, 'text', 'hint', 'cli', 'web'}], wichtigstes zuerst."""
     items = []
@@ -111,8 +122,10 @@ def todo(cfg):
     lm = st.get("last_maintenance") or {}
     if lm and lm.get("ok") is False:
         add("bad", f"Letzter Wartungslauf am {_when(lm.get('time'))} mit Fehlern", "Log ansehen", "6", "#/runs")
+    pre = st.get("preflight", {})
     for h, rec in sorted(st.get("hosts", {}).items()):
-        bad = [k for k, x in rec.items() if isinstance(x, dict) and x.get("ok") is False]
+        bad = [k for k, x in rec.items() if isinstance(x, dict) and x.get("ok") is False
+               and not resolved_by_check(x, pre.get(h))]
         if bad and h in {c["name"] for c in cfg["customers"]} | {cfg["master"].get("name")}:
             add("bad", f"{h}: letzter Lauf mit Fehler", (rec[bad[0]].get("msg") or "")[:120], "2",
                 f"#/systems/{h}")

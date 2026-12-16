@@ -69,6 +69,12 @@ es weitergeht. In jedem Menü erklärt **?** kurz, was die Punkte tun.
 | **4** Zeitplan | Wartungsfenster und täglicher Repo-Sync |
 | **5** Einstellungen | Repository & Spiegel, SSH, Benachrichtigungen, Weboberfläche, Update-Server, Werkzeuge |
 | **6** Logs | Protokolle aller Läufe |
+| **a** Aktualisieren | alle Systeme prüfen (Vorprüfung) und den Stand neu einlesen – `updatemanager-checkmk refresh` |
+
+Die Liste „Wartet auf dich“ wird bei jeder Rückkehr ins Hauptmenü neu gelesen (Enter zeigt das Menü neu an). Sie zeigt
+den Stand der letzten Läufe. Ist ein Lauf nur an der Vorprüfung gescheitert (z. B. Uhrzeit, SSH), verschwindet der
+Eintrag, sobald eine spätere Vorprüfung dieses Systems erfolgreich war – am schnellsten mit **a**. Echte Update-Fehler
+bleiben stehen, bis der nächste Lauf derselben Art erfolgreich war.
 
 Kurzhilfe mit allen Befehlen: `updatemanager-checkmk -h` · diese Hilfe: `updatemanager-checkmk --help`
 
@@ -1078,7 +1084,8 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 - Der Schalter **Testmodus** oben rechts gilt für alle Aktionen: Updates, Downloads und Löschungen werden dann
   nur angezeigt.
 - Die Übersicht zeigt den Stand der letzten Erfassung (täglich mit dem Repo-Sync, nach jedem Lauf).
-  **Jetzt erfassen** holt den aktuellen Zustand per SSH.
+  **Aktualisieren** prüft alle Systeme per SSH (Vorprüfung) und holt den aktuellen Zustand – wie **a** im
+  Hauptmenü.
 - Was Root-Rechte mit Passwort braucht (Einrichtung, Timer, Checkmk-Agent), bleibt im Terminal; die Oberfläche
   zeigt an der Stelle den Befehl. Geänderte Zeiten im Zeitplan gelten sofort.
 
@@ -1232,7 +1239,7 @@ Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 6) · Timer: `systemctl li
 
 ---
 
-## Grenzen (Stand 0.5.3)
+## Grenzen (Stand 0.5.4)
 
 - **OS-Release-Upgrades** (z. B. Ubuntu 22.04 → 24.04) bleiben manuell – der Update-Manager meldet nur, wo eine
   neue Major-Version verfügbar ist.

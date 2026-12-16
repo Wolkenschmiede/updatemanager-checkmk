@@ -230,3 +230,44 @@ class HttpTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TodoHostErrorsTest(unittest.TestCase):
+    """Wartet auf dich: Fehler, die nur an der Vorprüfung lagen, verschwinden nach einer erfolgreichen Vorprüfung."""
+    def setUp(self):
+        reset_state()
+        self.cfg = base_cfg()
+
+    def _state(self, failure_msg, check_ok, check_after=True):
+        from umc.common import update_state
+        t_fail, t_check = ("2026-12-15T09:45:10+01:00", "2026-12-16T10:40:00+01:00")
+        if not check_after:
+            t_fail, t_check = t_check, t_fail
+
+        def fn(s):
+            s["hosts"] = {"kunde_a": {"os": {"time": t_fail, "ok": False, "msg": failure_msg}}}
+            s["preflight"] = {"kunde_a": {"time": t_check, "ok": check_ok, "msg": "alles in Ordnung"}}
+        update_state(fn)
+
+    def texts(self):
+        from umc.overview import todo
+        return [i["text"] for i in todo(self.cfg)]
+
+    def test_preflight_failure_is_resolved_by_later_check(self):
+        self._state("Vorprüfung: Uhrzeit weicht um 2196 s ab (NTP prüfen)", True)
+        self.assertNotIn("kunde_a: letzter Lauf mit Fehler", self.texts())
+
+    def test_preflight_failure_stays_if_check_failed_or_older(self):
+        self._state("Vorprüfung: Uhrzeit weicht um 2196 s ab (NTP prüfen)", False)
+        self.assertIn("kunde_a: letzter Lauf mit Fehler", self.texts())
+        self._state("Vorprüfung: Uhrzeit weicht um 2196 s ab (NTP prüfen)", True, check_after=False)
+        self.assertIn("kunde_a: letzter Lauf mit Fehler", self.texts())
+
+    def test_real_update_failure_stays_until_next_successful_run(self):
+        self._state("Paket-Update fehlgeschlagen (rc 100)", True)
+        self.assertIn("kunde_a: letzter Lauf mit Fehler", self.texts())
+
+    def test_refresh_job_and_cli(self):
+        t, a = webui.Jobs().build_args(self.cfg, {"cmd": "refresh"})
+        self.assertEqual(a, ["refresh"])
+        self.assertIn("Aktualisieren", t)
