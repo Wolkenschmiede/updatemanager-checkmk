@@ -37,12 +37,13 @@ Die Kunden-Satelliten (Linux-VMs mit Checkmk Remote Site und Agent) und der Chec
 ### Bausteine
 
 - **Update-Server (eine Linux-VM im NOC)** vereint Repo und Steuerung:
-  - **Repo:** spiegelt die OS-Quellen aller bei Kunden eingesetzten Distributionen (aptly für Ubuntu/Debian, dnf-reposync + createrepo für RPM-Systeme) und lädt neue Checkmk-Pakete aus dem Downloadportal. Jeder neue Stand wird als datierter Snapshot gesichert, signiert (GPG) und per nginx veröffentlicht. Die letzten 8 Snapshots dienen als Rückfallebene.
+  - **Repos:** Repo 1 (Test) für Neues, Repo 2 (Freigabe) für die Kunden. Spiegelt die OS-Quellen aller bei Kunden eingesetzten Distributionen (aptly für Ubuntu/Debian, dnf-reposync + createrepo für RPM-Systeme) und lädt neue Checkmk-Pakete aus dem Downloadportal. Jeder neue Stand wird als datierter Snapshot gesichert, signiert (GPG) und per nginx veröffentlicht. Die letzten 8 Snapshots dienen als Rückfallebene.
   - **Steuerung:** kennt alle Satelliten aus der Kundenliste, sammelt die Versionsstände ein, entscheidet, was zu tun ist, und führt die Updates per SSH aus.
   - **Zeitplan:** ein systemd-Timer ruft jede Minute `updatemanager-checkmk tick` auf. Änderungen am Zeitplan (Menü oder Weboberfläche) gelten sofort, ohne sudo.
   - **Bedienung:** CLI-Menü und eine abschaltbare Weboberfläche (Übersicht mit „Wartet auf dich“, Freigaben, Systeme, Läufe, Zeitplan, Einstellungen, Hilfe); beide sind nach Aufgaben geordnet.
   - **Berichte:** Log, Laufhistorie, Teams-Benachrichtigung, optional Checkmk-Services (Local Check) auf dem Update-Server.
 - **Checkmk-Master:** wird per SSH aktualisiert (zuletzt). Über die REST-API setzt der Update-Server Downtimes für die betroffenen Hosts.
+- **Labor-VM (Labor-System):** eigene VM im NOC, aufgebaut wie ein Kunde. Bekommt Repo 2 und Repo 1 über den Tunnel; der Update-Server spielt dort neue Stände per SSH ein und prüft sie technisch (Labortest). Die getestete Version bleibt für die eigene Prüfung installiert. Die Labor-VM gibt nichts zurück – freigegeben wird die geprüfte Originaldatei auf dem Update-Server.
 
 ### Satelliten beim Kunden
 
