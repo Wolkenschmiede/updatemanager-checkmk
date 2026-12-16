@@ -931,6 +931,25 @@ RHEL/Rocky/Alma/Oracle 10, SLES/Leap 16 – Stand Dezember 2026). Sie lässt sic
 um eine neue Version zu ergänzen oder erst zu melden, wenn Checkmk sie unterstützt. Anzeige jederzeit:
 `updatemanager-checkmk os-majors`, Status-Übersicht und Service *Updatemanager OS-Versionen*.
 
+**OS-Major-Upgrade von Hand** (z. B. Ubuntu 24.04 → 26.04). Der Update-Manager spielt es nicht selbst ein. Eilig ist
+es nur, wenn die alte Version aus dem Support fällt (Ubuntu 24.04: Standard-Support bis 2029). Ablauf je System,
+zuerst das Labor, dann die Kunden, der Master zuletzt:
+
+1. **Voraussetzung:** Die installierte Checkmk-Version muss es genau so auch für die neue OS-Version geben
+   (Checkmk 2.5 für Ubuntu 26.04 ab 2.5.0p1). Steht eine Site darunter (z. B. auf 2.5.0), zuerst Checkmk aktualisieren.
+2. Snapshot der VM bzw. Backup. Das Checkmk-Paket derselben Version für die neue OS-Version bereitlegen
+   (z. B. `check-mk-community-2.5.0p24_0.resolute_amd64.deb`, Signatur prüfen).
+3. Auf dem System: `omd stop SITE`, `mv -v /opt/omd/sites/SITE/{,_}version`,
+   `apt remove -y check-mk-community-2.5.0p24` (Konfiguration bleibt).
+4. Paketquellen für das Upgrade: `/etc/apt/sources.list.d/updatemanager.sources` beiseitelegen, die Originale aus
+   `/root/updatemanager-backup-sources/` zurück nach `/etc/apt/sources.list.d/`. `do-release-upgrade` braucht
+   Zugriff auf die Ubuntu-Server (Internet oder Proxy) – über den Tunnel geht das nicht.
+5. `sudo do-release-upgrade`, danach neu starten.
+6. `mv -v /opt/omd/sites/SITE/{_,}version`, `apt install ./check-mk-…resolute_amd64.deb`, `omd start SITE`.
+7. Im Update-Manager: System neu vorbereiten (Menü **2** → System → **4**, schreibt die Paketquellen für die neue
+   Version), dann Hauptmenü **a**. Der nächste Repo-Sync legt das Profil der neuen Version an, spiegelt es und lädt
+   die Checkmk-Pakete dafür. Bis ein Stand davon in Repo 2 liegt, bekommt das System keine OS-Updates.
+
 ### Teams-Kanal einrichten
 
 1. In Teams den Kanal öffnen → **…** (Weitere Optionen) → **Workflows**.
@@ -1239,10 +1258,10 @@ Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 6) · Timer: `systemctl li
 
 ---
 
-## Grenzen (Stand 0.5.4)
+## Grenzen (Stand 0.5.5)
 
-- **OS-Release-Upgrades** (z. B. Ubuntu 22.04 → 24.04) bleiben manuell – der Update-Manager meldet nur, wo eine
-  neue Major-Version verfügbar ist.
+- **OS-Release-Upgrades** (z. B. Ubuntu 24.04 → 26.04) bleiben manuell – der Update-Manager meldet nur, wo eine
+  neue Major-Version verfügbar ist (Ablauf von Hand: Kapitel „Benachrichtigungen“, „Neue OS-Major-Version“).
 - Export: je Betriebssystem der aktuell veröffentlichte Stand (keine älteren Stände). Ein Import legt einen neuen
   Stand an; Repo 2 des Ziels ändert sich nur mit `--repo freigabe`.
 - Der Labortest prüft Update, Dienste, Weboberfläche und optional die REST-API. Fachliche Tests (z. B. ob alle

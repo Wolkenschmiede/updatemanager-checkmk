@@ -270,7 +270,7 @@ def edit_checkmk(cfg):
             store_secret(ck["credentials_file"], "Checkmk-Download-Zugang im Format user:passwort")
     ck["auto_patch"] = ask_yes("Neue Patch-Versionen automatisch laden und einspielen?", ck["auto_patch"])
     ck["major_download"] = ask_yes("Neue Major-Versionen sofort ins Repo laden?", ck["major_download"])
-    ck["major_auto"] = ask_yes("Major-Updates automatisch im Wartungsfenster einspielen (mit Regelprüfung)?",
+    ck["major_auto"] = ask_yes("Checkmk-Major-Updates automatisch im Wartungsfenster einspielen (mit Regelprüfung)?",
                                ck["major_auto"])
     if ck["major_auto"]:
         cur = ",".join(f"{k}={v}" for k, v in ck.get("min_patch", {}).items())
