@@ -14,6 +14,7 @@ from .common import (HOME, PREP_DIR, SECRETS_DIR, bold, dim, expand, green, now,
 from .config import (api_url_default, norm_time, v_host, v_name, v_site, v_site_opt, v_time,
                      v_weekdays)
 from .osprofiles import CMK_KEY_RPM, default_profile, edition_of_site_version
+from .osupgrade import HELPER_SCRIPT as OSUP_HELPER
 from .repo import PKG_DIR, Repo
 from .ui import ask, ask_choice, ask_int, ask_yes, header
 
@@ -629,13 +630,21 @@ chown "$SVC_USER:$(id -gn "$SVC_USER")" "/home/$SVC_USER/.ssh/authorized_keys"
 chmod 600 "/home/$SVC_USER/.ssh/authorized_keys"
 command -v restorecon >/dev/null 2>&1 && restorecon -R "/home/$SVC_USER/.ssh" || true
 
-echo ">>> 2/7 Eingeschraenkte sudo-Rechte (Paketverwaltung, omd, reboot)"
+echo ">>> 2/7 Eingeschraenkte sudo-Rechte (Paketverwaltung, omd, reboot, Hilfsprogramm fuer OS-Upgrades)"
+# Hilfsprogramm fuer OS-Major-Upgrades: kann nur feste Aktionen (Paketquellen umstellen, Versions-Link der
+# Site beiseitelegen, Leapp starten) – Details im Kopf der Datei
+install -d -m 755 /usr/local/sbin
+cat > /usr/local/sbin/updatemanager-osupgrade <<'OSUPGRADE'
+@@OSUP_HELPER@@
+OSUPGRADE
+chown root:root /usr/local/sbin/updatemanager-osupgrade
+chmod 755 /usr/local/sbin/updatemanager-osupgrade
 install -d -m 750 /etc/sudoers.d
 cat > /etc/sudoers.d/updatemanager-checkmk <<SUDO
 # updatemanager-checkmk – zentrale Update-Steuerung
 Defaults:$SVC_USER env_keep += "DEBIAN_FRONTEND"
 Defaults:$SVC_USER !requiretty
-$SVC_USER ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/bin/dnf, /usr/bin/zypper, /usr/bin/omd, /usr/sbin/reboot
+$SVC_USER ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/bin/dnf, /usr/bin/zypper, /usr/bin/omd, /usr/sbin/reboot, /usr/local/sbin/updatemanager-osupgrade
 SUDO
 chmod 440 /etc/sudoers.d/updatemanager-checkmk
 visudo -cf /etc/sudoers.d/updatemanager-checkmk >/dev/null
@@ -873,6 +882,7 @@ def prepare_script(cfg, t, log):
         "@@RPM_CASES@@": _rpm_cases(cfg), "@@PUBKEY@@": pk, "@@REPOKEY@@": key.strip(),
         "@@CMKKEYFILE@@": CMK_KEY_RPM, "@@CMKKEY@@": cmk_key.strip(),
         "@@APTKEYRING@@": apt_ring, "@@TESTKEY@@": test_key.strip(), "@@CHANNEL@@": ch,
+        "@@OSUP_HELPER@@": OSUP_HELPER.rstrip("\n"),
         "@@CHANNEL_TEXT@@": {"freigabe": "nur Freigegebenes (Repo 2)",
                              "sofort": "auch Ungetestetes (Repo 2 + Repo 1)",
                              "labor": "Labor-System (Repo 2 + Repo 1)"}[ch],

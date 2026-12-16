@@ -1,5 +1,27 @@
 # Änderungen
 
+## 0.6.0
+
+- **OS-Upgrades (neue Major-Version des Betriebssystems)** wie bei Checkmk: Repo 1 → Labortest → deine Prüfung →
+  Freigabe → Wartungsfenster.
+  - Der Repo-Sync erkennt neue Major-Versionen, legt einen Upgrade-Weg (immer ein Schritt) und das neue OS als eigenes
+    Profil an, spiegelt es mit den Paketen der Systeme mit dem alten OS und lädt die laufenden Checkmk-Versionen dafür.
+  - Labortest automatisch nach dem Repo-Sync auf EINEM Labor-System mit dem alten OS (bevorzugt mit Site); es bleibt
+    danach auf dem neuen OS. Mehrere Labor-Systeme mit verschiedenen Betriebssystemen werden passend genutzt.
+  - Freigabe immer von Hand, für ausgewählte Systeme (alle vorausgewählt, später ergänzbar), Zurückziehen für noch
+    nicht umgestellte Systeme. Signiertes Freigabe-Protokoll, Teams-Karten.
+  - Im Wartungsfenster nach OS- und Checkmk-Updates: ein System nach dem anderen, Kunden zuerst, der Master zuletzt
+    (nur ohne Fehler davor), nur mit genug Restzeit (90 min), Stopp beim ersten Fehler.
+  - Je System: Vorprüfung, altes OS aktualisieren, Probelauf ohne Änderung, Site sichern/stoppen, Checkmk-Paket
+    tauschen (Checkmk-Vorgabe für Distributions-Upgrades), Upgrade, Neustart, Site prüfen.
+  - Wege: apt (Ubuntu, Debian), Leapp (RHEL `--no-rhsm`, Oracle Linux, AlmaLinux/CentOS Stream über ELevate),
+    zypper dup (openSUSE Leap). Rocky Linux und SLES 15 → 16: Meldung, nur von Hand.
+  - Menü **f → u**, Weboberfläche *Freigaben → OS-Upgrades*, Befehl `os-upgrade`, Wartet auf dich, Vorschau des
+    Wartungsfensters, Checkmk-Service *Updatemanager OS-Versionen*.
+- **Vorbereitung:** installiert das Hilfsprogramm `/usr/local/sbin/updatemanager-osupgrade` (nur feste Aktionen) und
+  erlaubt es per sudo. Für OS-Upgrades alle Systeme einmal neu vorbereiten.
+- Checkmk-Pakete für das neue OS bleiben beim Aufräumen erhalten, solange Systeme mit dem alten OS sie brauchen.
+
 ## 0.5.5
 
 - **Wartungsfenster-Vorschau stimmt wieder:** „Checkmk-Update für N Site(s)“ (Hauptmenü, Übersicht, Checkmk-Service)

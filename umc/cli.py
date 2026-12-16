@@ -4,7 +4,7 @@ import re
 import sys
 
 from . import VERSION, config, setup
-from .common import Log, red, run_lock, vbase
+from .common import Log, bold, dim, red, run_lock, vbase
 from .logo import banner
 from .menu import Ctx, main_menu, repo_sync, status_view
 from .ui import Abort
@@ -55,7 +55,15 @@ Befehle:
   labtest os PROFIL [STAND]      OS-Stand im Labor testen (Standard: aktueller Stand in Repo 1)
   lab-reset [vorher|produktiv|VERSION]  Labor-Site zurücksetzen (Standard: vorher = Stand vor dem letzten
                                  Labortest; --only NAME für ein Labor-System)
-  os-majors              Systeme, für die es eine neue OS-Major-Version gibt (kein automatisches Upgrade)
+  os-majors              Systeme, für die es eine neue OS-Major-Version gibt
+  os-upgrade             OS-Upgrade-Wege (neue Major-Version, z. B. Ubuntu 24.04 -> 26.04) und ihr Stand
+  os-upgrade labtest WEG         Upgrade auf EINEM Labor-System mit dem alten OS testen (bleibt danach neu)
+  os-upgrade test-result WEG ok|fehler --kommentar TEXT   eigenes Testergebnis eintragen
+  os-upgrade release WEG         freigeben – ohne --only für alle Systeme mit dem alten OS (--ohne-test,
+                                 --kommentar TEXT, --keine: nur das Ziel-OS nach Repo 2, noch kein System)
+  os-upgrade revoke WEG          noch nicht umgestellte Systeme zurückziehen (--only NAME,...)
+  os-upgrade run                 freigegebene Systeme jetzt umstellen statt im Wartungsfenster (--only NAME)
+                                 WEG = Quell-Profil (z. B. ubuntu-noble) oder quelle>ziel
   lab on|off|status      Labormodus (nur Testumgebung): Systeme auf alten Stand zurücksetzen
   lab-versions           ältere Checkmk-Versionen des aktuellen Zweigs anzeigen
   lab-rollback           Testsysteme zurücksetzen: --checkmk VERSION, --os, --clear-repo, --only NAME
@@ -370,6 +378,47 @@ def print_os_majors(cfg):
     return 0
 
 
+def print_os_upgrades(cfg):
+    from .osupgrade import overview
+    rows = overview(cfg)
+    if not rows:
+        print("Kein OS-Upgrade-Weg – entsteht beim Repo-Sync, sobald es für ein System eine neue Major-Version gibt.")
+        return 0
+    for r in rows:
+        print(bold(f"{r['from_label']} → {r['to_label']}") + f"   [{r['status_text']}]   Weg: {r['method']}")
+        print(f"  {r['text']}")
+        print(dim(f"  WEG: {r['key']}   Labor: {', '.join(r['labs']) or 'keins mit diesem OS'}"))
+        for x in r["systems"]:
+            print(dim(f"    {x['name']:<20} {x['text']}" + (f" – {x['msg'][:80]}" if x.get("msg") else "")))
+    return 0
+
+
+def _os_upgrade_cmd(cfg, u, args, only, flags, comment):
+    from .osupgrade import OsUpgrade, find
+    sub = args[1] if len(args) > 1 else ""
+    osu = OsUpgrade(u)
+    if sub == "run":
+        return osu.run_window(only, manual=True)
+    if sub not in ("labtest", "test-result", "release", "revoke") or len(args) < 3:
+        print(red("Aufruf: updatemanager-checkmk os-upgrade labtest|test-result|release|revoke WEG … (siehe -h)"))
+        return False
+    e = find(args[2])
+    if not e:
+        print(red(f"Unbekannter Upgrade-Weg: {args[2]} – 'updatemanager-checkmk os-upgrade' zeigt alle"))
+        return False
+    if sub == "labtest":
+        return osu.labtest(e["key"]) is True
+    if sub == "test-result":
+        if len(args) < 4 or args[3] not in ("ok", "fehler") or not comment:
+            print(red("Aufruf: os-upgrade test-result WEG ok|fehler --kommentar TEXT"))
+            return False
+        return osu.set_test(e["key"], args[3] == "ok", comment)
+    if sub == "release":
+        systems = [] if flags["--keine"] else only
+        return osu.release(e["key"], systems, comment=comment, allow_untested=flags["--ohne-test"])
+    return osu.revoke(e["key"], only, comment=comment)
+
+
 def _export(rp, kind, profile, only_checkmk, fmt):
     from .archive import Exporter
     try:
@@ -438,7 +487,7 @@ def main(argv):
         print(f"updatemanager-checkmk {VERSION}")
         return 0
     flags = {f: f in args for f in ("--dry-run", "--force", "--no-master", "--os", "--clear-repo", "--ohne-test",
-                                     "--ohne-reset", "--produktiv", "--nur-checkmk")}
+                                     "--ohne-reset", "--produktiv", "--nur-checkmk", "--keine")}
     args = [a for a in args if a not in flags]
     only_raw = _opt(args, "--only")
     prof_opt = _opt(args, "--profile")
@@ -495,6 +544,8 @@ def main(argv):
             return print_lab_systems(cfg)
         if cmd == "os-majors":
             return print_os_majors(cfg)
+        if cmd == "os-upgrade" and len(args) == 1:
+            return print_os_upgrades(cfg)
         if cmd == "lab-versions":
             from .lab import Lab
             log, remote, api, repo, upd = Ctx(cfg).tools()
@@ -583,6 +634,7 @@ def main(argv):
                                                                        flags["--nur-checkmk"], fmt_opt)),
             "repo-import": ("import", lambda u, r, a, rp, lg: _need(args, 1, "repo-import DATEI")
                             and _import(rp, args[1], repo_opt, trust_opt, comment)),
+            "os-upgrade": ("os-upgrade", lambda u, r, a, rp, lg: _os_upgrade_cmd(cfg, u, args, only, flags, comment)),
             "edition-switch": ("edition", lambda u, r, a, rp, lg: u.edition_switch(args[1]) if len(args) > 1
                                else (print(red("Aufruf: updatemanager-checkmk edition-switch EDITION")) or False)),
         }
@@ -595,7 +647,8 @@ def main(argv):
             wait = 3 * 3600 if cmd in ("maintenance", "repo-sync") else 0   # Zeitplan: aufeinander warten
             with run_lock(wait=wait, log=log):
                 ok = fn(upd, remote, api, repo, log)
-            if kind in ("maintenance", "update-os", "update-checkmk", "edition") and (upd.reports or not ok):
+            if kind in ("maintenance", "update-os", "update-checkmk", "edition", "os-upgrade") and \
+                    (upd.reports or not ok):
                 from .notify import Notifier
                 Notifier(cfg, log, flags["--dry-run"]).report(kind, ok, upd.reports, upd.blocked,
                                                               manual=bool(os.environ.get("UMC_MANUAL")))

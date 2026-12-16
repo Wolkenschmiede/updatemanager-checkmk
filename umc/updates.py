@@ -974,6 +974,9 @@ class Updater:
                 announce_new(self.cfg, self.log, self.repo, self.dry)
                 rel.auto_release()          # neu gefundene Versionen, die ohne Test freigegeben werden duerfen
             ok = self.checkmk_update_all() and ok
+        if self.cfg.get("os_upgrade", {}).get("enabled", True):
+            from .osupgrade import OsUpgrade        # freigegebene OS-Major-Upgrades, nacheinander, Master zuletzt
+            ok = OsUpgrade(self).run_window() and ok
         if not self.dry:
             update_state(lambda st: st.update({"last_maintenance": {
                 "time": now().isoformat(timespec="seconds"), "ok": ok,

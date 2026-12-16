@@ -1,6 +1,6 @@
 # updatemanager-checkmk – Programmbeschreibung
 
-Zentrale Updates für Checkmk-Satelliten · Stand: Version 0.5.5
+Zentrale Updates für Checkmk-Satelliten · Stand: Version 0.6.0
 
 ---
 
@@ -26,6 +26,7 @@ Die Kunden-Satelliten (Linux-VMs mit Checkmk Remote Site und Agent) und der Chec
 | Betriebssystem der Satelliten und des Masters | Offline-Repo (Spiegel der OS-Quellen: Ubuntu/Debian, optional RHEL-artige und SUSE) | automatisch, im Wartungsfenster |
 | Checkmk-Patch-Releases (z. B. 2.5.0p5 → p16) | Offline-Repo (eigener Checkmk-Bereich pro OS) | automatisch, im nächsten Wartungsfenster |
 | Checkmk-Major-Releases (z. B. 2.5 → 2.6) | Offline-Repo | automatisch mit Regelprüfung (Kapitel 6); abschaltbar, dann nur Meldung |
+| OS-Major-Upgrade (z. B. Ubuntu 24.04 → 26.04) | Offline-Repo (neues OS als eigenes Profil gespiegelt) | Labortest automatisch, Freigabe **immer von Hand** je System, dann im Wartungsfenster nacheinander, Master zuletzt |
 | Checkmk-Agenten auf den Kunden-Hosts | Checkmk Agent Bakery (nur kommerzielle Editionen) | durch Checkmk, kein Repo nötig |
 
 > Major-Updates laufen nur, wenn alle Voraussetzungen erfüllt sind: immer nur **eine** Major-Version pro Schritt, vorher alle Sites auf dem neuesten Patch-Stand, optional ein Mindest-Patchstand, und das Paket muss für das OS jeder Site verfügbar sein. Fehlt etwas (z. B. weil ein OS-Upgrade nötig ist), wird der Schritt blockiert und gemeldet. Mit der Einstellung `major_auto = aus` werden Major-Releases nur geladen und gemeldet.
@@ -101,7 +102,9 @@ Startet automatisch, sobald das Wartungsfenster beginnt (Standard Montag 09:00�
 
 1. **OS-Update** – alle Kunden gleichzeitig, danach der Master (abschaltbar).
 2. **Checkmk-Update** – alle Remote Sites gleichzeitig, danach der Master, nur wenn alle erfolgreich waren.
-3. **Aufräumen und Bericht.**
+3. **OS-Upgrades** (nur freigegebene Systeme) – ein System nach dem anderen, der Master zuletzt, nur wenn noch
+   mindestens 90 Minuten im Fenster sind; beim ersten Fehler ist Schluss.
+4. **Aufräumen und Bericht.**
 
 Neue Teilschritte werden nur begonnen, wenn noch genügend Zeit im Fenster ist (Standard mindestens 20 Minuten).
 
@@ -120,6 +123,20 @@ Neue Teilschritte werden nur begonnen, wenn noch genügend Zeit im Fenster ist (
 5. Prüfen: richtige Version, Site läuft.
 6. Bei Erfolg: `omd cleanup`, Downtime entfernen.
 7. Bei Fehler: Hat Checkmk vorab abgebrochen, wird die unveränderte Site gestartet. Sonst wird die Site automatisch aus dem Backup zurückgesetzt (`omd restore`). Der Kunde wird im Bericht markiert, der Master nicht aktualisiert.
+
+### OS-Upgrade (neue Major-Version, pro System)
+
+1. Vorprüfung (wie beim OS-Update, dazu Hilfsprogramm, Platz, Checkmk-Paket derselben Version für das neue OS).
+2. Altes OS auf den neuesten Stand bringen.
+3. Probelauf ohne Änderung (apt-Simulation, `zypper dup --dry-run` bzw. `leapp preupgrade`). Scheitert er, bleibt
+   das System unverändert.
+4. Site sichern und stoppen, Versions-Link beiseitelegen, Checkmk-Paket des alten OS entfernen – wie Checkmk es für
+   Distributions-Upgrades vorgibt.
+5. Upgrade über den Tunnel (apt, Leapp oder zypper), Neustart, warten auf das neue OS.
+6. Dieselbe Checkmk-Version für das neue OS installieren, Site starten und prüfen.
+
+Getestet wird vorher auf einer Labor-VM mit dem alten OS; freigegeben wird von Hand und für ausgewählte Systeme.
+Ein OS-Upgrade lässt sich nicht zurückdrehen – vorher Snapshot bzw. Backup der VM.
 
 ### Regeln für das Programm
 
@@ -150,7 +167,7 @@ Neue Teilschritte werden nur begonnen, wenn noch genügend Zeit im Fenster ist (
 | Wo | Was |
 |---|---|
 | Satelliten und Master | eigener Benutzer für Updates, Anmeldung nur per SSH-Key |
-| Satelliten und Master | sudo nur für Paketverwaltung (`apt-get`/`dnf`/`zypper`), `/usr/bin/omd` und `/usr/sbin/reboot` |
+| Satelliten und Master | sudo nur für Paketverwaltung (`apt-get`/`dnf`/`zypper`), `/usr/bin/omd`, `/usr/sbin/reboot` und das Hilfsprogramm für OS-Upgrades (`/usr/local/sbin/updatemanager-osupgrade`, nur feste Aktionen) |
 | Satelliten | SSH-Weiterleitung (`AllowTcpForwarding remote`) für den Repo-Tunnel |
 | Firewall / VPN | Update-Server → Satelliten: SSH. Optional Satelliten → Update-Server: 123/udp (NTP), falls der Update-Server Zeitquelle ist |
 | Checkmk-Master | Automationsbenutzer mit Recht auf Downtimes (REST-API) |

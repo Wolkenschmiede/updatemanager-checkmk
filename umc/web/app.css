@@ -482,3 +482,7 @@ dialog.wide { width: min(780px, calc(100vw - 32px)); }
 .setup-panel .list > li { align-items: center; }
 .setup-panel .list .btn { flex: none; }
 .setup-foot { padding: 10px 18px 14px; border-top: 1px solid var(--line); }
+
+/* OS-Upgrades */
+.uprow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.uprow h3 { margin: 0; font-size: 15px; }

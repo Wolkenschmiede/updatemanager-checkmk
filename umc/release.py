@@ -38,7 +38,8 @@ MODES = {"manuell": "nur manuell", "nach_test": "automatisch nach bestandenem La
 # Anzeige der Art einer Freigabe (zusaetzlich zu den Regeln)
 MODE_TEXT = dict(MODES, manuell="manuell", nach_test="automatisch nach Labortest", ungetestet="automatisch ohne Test",
                  uebernommen="übernommen bei der Umstellung", im_einsatz="läuft bereits auf dem Master",
-                 erststand="erster Stand (automatisch)", editionswechsel="Editionswechsel")
+                 erststand="erster Stand (automatisch)", editionswechsel="Editionswechsel",
+                 os_upgrade="mit dem OS-Upgrade freigegeben")
 
 
 def who():
@@ -68,6 +69,7 @@ def data():
     d = load_state().get("freigaben") or {}
     d.setdefault("checkmk", {})
     d.setdefault("os", {})
+    d.setdefault("upgrade", {})
     return d
 
 
@@ -76,6 +78,7 @@ def _update(fn):
         d = s.setdefault("freigaben", {})
         d.setdefault("checkmk", {})
         d.setdefault("os", {})
+        d.setdefault("upgrade", {})
         fn(d)
     update_state(wrap)
 
@@ -609,7 +612,10 @@ class Releases:
                 continue
             if self.release_checkmk(e["edition"], e["version"], by="automatisch", mode=mode, allow_untested=True):
                 done.append(f"Checkmk {e['version']}")
+        from .osupgrade import hidden_target
         for p in self.cfg["os_profiles"].values():
+            if hidden_target(self.cfg, p["id"]):    # Ziel eines OS-Upgrades: kommt erst mit dessen Freigabe
+                continue
             # erster Stand: nur wenn Repo 2 für dieses Betriebssystem sicher leer ist (nicht bloß gerade nicht
             # lesbar) und es noch nie eine Freigabe gab – sonst wäre das eine ungetestete Freigabe durch die Hintertür
             if not p.get("enabled", True) or self.repo.published_snapshot(p, PROD) != "":
@@ -623,7 +629,7 @@ class Releases:
         d = data()
         for pid, lst in d["os"].items():
             p = self.repo.profile(pid)
-            if not p:
+            if not p or hidden_target(self.cfg, pid):
                 continue
             pol = release_policy(self.cfg, pid)
             mode = pol["mode"]

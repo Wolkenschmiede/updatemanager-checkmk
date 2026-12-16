@@ -356,7 +356,8 @@ automatisch per Admin-Login (scp + sudo) oder von Hand ausgeführt werden und l�
 |---|---|
 | Service-User | `svc-update`, nur Schlüssel-Login (`restrict,port-forwarding`), Passwort gesperrt |
 | OS-Erkennung | erkennt Ubuntu/Debian, EL-Familie und SUSE selbst |
-| sudo | nur Paketverwaltung (`apt-get`/`dnf`/`zypper`), `/usr/bin/omd`, `/usr/sbin/reboot` – Datei `/etc/sudoers.d/updatemanager-checkmk` |
+| sudo | nur Paketverwaltung (`apt-get`/`dnf`/`zypper`), `/usr/bin/omd`, `/usr/sbin/reboot` und das Hilfsprogramm für OS-Upgrades – Datei `/etc/sudoers.d/updatemanager-checkmk` |
+| Hilfsprogramm | `/usr/local/sbin/updatemanager-osupgrade` (ab 0.6.0): kann nur feste Aktionen für OS-Upgrades – Paketquellen auf das neue OS umstellen, Versions-Link der Site beiseitelegen, Leapp starten. Systeme, die vor 0.6.0 vorbereitet wurden, einmal neu vorbereiten |
 | Repo-Schlüssel | apt: `/etc/apt/keyrings/updatemanager-repo.asc`, rpm: `/etc/pki/rpm-gpg/RPM-GPG-KEY-updatemanager-checkmk` |
 | Checkmk-Schlüssel | nur rpm: `/etc/pki/rpm-gpg/RPM-GPG-KEY-checkmk` – dnf/zypper prüfen damit die Signatur von Checkmk (`gpgcheck=1`) |
 | Paketquellen | apt: `/etc/apt/sources.list.d/updatemanager.sources`, dnf: `/etc/yum.repos.d/updatemanager-checkmk.repo`, zypper: `/etc/zypp/repos.d/updatemanager-*.repo` – alle zeigen auf `127.0.0.1:3142`. Alte Quellen werden nach `/root/updatemanager-backup-sources/` verschoben |
@@ -434,7 +435,11 @@ Repo-Sync einige Stunden vor dem Fenster (Standard 05:30, Fenster 09:00).
 
 **Der Repo-Sync** erfasst die Systeme, prüft Signaturen, lädt neue Checkmk-Versionen und OS-Stände in Repo 1,
 meldet sie sofort per Teams, testet sie auf den Labor-Systemen, gibt nach den Regeln frei, räumt auf, erinnert an
-wartende Freigaben und meldet neue OS-Major-Versionen.
+wartende Freigaben und meldet neue OS-Major-Versionen. Für eine neue Major-Version spiegelt er das neue OS und testet
+das Upgrade auf einem Labor-System mit dem alten OS (Kapitel „OS-Upgrades“).
+
+**Im Wartungsfenster** laufen nach OS- und Checkmk-Updates die freigegebenen **OS-Upgrades** – ein System nach dem
+anderen, der Master zuletzt, nur bei genug Restzeit (Standard 90 Minuten).
 
 **So startet der Zeitplan:** Ein einziger Timer (`updatemanager-checkmk-zeitplan`) prüft jede Minute die
 eingestellten Zeiten. Ist die Repo-Sync-Zeit erreicht, startet der Sync; hat das Wartungsfenster begonnen, startet
@@ -759,12 +764,92 @@ OS-Pakete lassen sich nicht zurückdrehen; dafür sorgt der nächste OS-Stand.
 | vor jedem Test auf den Produktivstand zurücksetzen | aus | aus = ab dem im Labor installierten Stand (die getestete Version bleibt installiert) |
 | Rollback bei fehlgeschlagener technischer Prüfung | an | aus = die fehlerhafte Version bleibt zur Analyse im Labor |
 | Weboberfläche prüfen | an | Anmeldeseite der Site muss antworten (HTTP auf Port 80, sonst HTTPS) |
+| OS-Upgrade (neue Major-Version) testen | an | EIN Labor-System mit dem alten OS wird umgestellt und bleibt danach auf dem neuen OS (Kapitel „OS-Upgrades“) |
 
 **Labor-Site im Browser:** Die Seite kommt immer vom Labor-System. Im Labor reicht dafür die Verbindung `ssh manager`
 (Portweiterleitung `8093 → 10.10.10.40:80` über den Update-Server); eine eigene SSH-Verbindung zum Labor ist nur für
 die Kommandozeile nötig (`ssh labor`).
 
 ---
+
+## OS-Upgrades (neue Major-Version des Betriebssystems)
+
+Gibt es für einen Kunden, den Master oder ein Labor-System eine neue Major-Version seines Betriebssystems
+(z. B. Ubuntu 24.04 → 26.04), läuft das wie bei Checkmk: **Repo 1 → Labortest → deine Prüfung → Freigabe →
+Wartungsfenster.** Freigegeben wird immer von Hand, nie über eine Regel.
+
+### Ablauf
+
+1. **Repo-Sync:** legt einen *Upgrade-Weg* an (immer nur einen Schritt: Ubuntu LTS → nächste LTS, Debian 12 → 13,
+   EL 9 → 10, Leap 15.6 → 16.0), legt das neue OS als eigenes Profil an und spiegelt es nach Repo 1 – mit den
+   Paketen der Systeme, die noch das alte OS haben. Dazu lädt er die Checkmk-Versionen, die auf diesen Systemen
+   laufen, für das neue OS. Repo 2 bekommt einen leeren Stand des neuen OS, damit das Labor umstellen kann.
+2. **Labortest** (automatisch nach dem Repo-Sync, abschaltbar unter **f → 7**): EIN Labor-System mit dem alten OS
+   (bevorzugt eines mit Site) wird umgestellt – dieselben Schritte wie später beim Kunden (siehe unten). Danach
+   bleibt es auf dem neuen OS, für deine eigene Prüfung. Ergebnis per Teams.
+3. **Deine Prüfung** im Labor, Testergebnis bei Bedarf unter **f → u → 2**.
+4. **Freigabe** (**f → u → 3**, Weboberfläche *Freigaben → OS-Upgrades*, `os-upgrade release`): Alle Kunden und der
+   Master mit dem alten OS sind vorausgewählt, einzelne lassen sich abwählen und später nachreichen. Das neue OS
+   kommt nach Repo 2, die Systeme werden fürs nächste Wartungsfenster vorgemerkt.
+5. **Wartungsfenster:** nach den OS- und Checkmk-Updates, **ein System nach dem anderen**, Kunden in der Reihenfolge
+   der Konfiguration, **der Master zuletzt** (und nur, wenn kein Kunde gescheitert ist). Ein Upgrade beginnt nur,
+   wenn noch mindestens 90 Minuten im Fenster bleiben; beim ersten Fehler ist Schluss. Sofort statt im Fenster:
+   **f → u → 5** bzw. `os-upgrade run`.
+
+### Was auf einem System passiert
+
+| Schritt | Inhalt |
+|---|---|
+| Vorprüfung | wie beim OS-Update, dazu: Hilfsprogramm vorhanden, genug Platz auf `/` (apt/zypper 4 GB, Leapp 6 GB), dieselbe Checkmk-Version gibt es im Repo für das neue OS (Signatur geprüft) |
+| Altes OS aktualisieren | normales OS-Update – Ubuntu, Debian und Leapp verlangen ein aktuelles System |
+| Probelauf | apt: Paketquellen aufs neue OS, `apt-get -s dist-upgrade`; zypper: `zypper dup --dry-run`; Leapp: Werkzeuge installieren, Ziel-Repos eintragen, `leapp preupgrade` (Blocker aus dem Bericht). **Scheitert der Probelauf, wird nichts verändert** (Paketquellen zurück) |
+| Site sichern, stoppen | `omd backup` (wie beim Checkmk-Update), `omd stop`, Versions-Link beiseitelegen, Checkmk-Paket des alten OS entfernen (Konfiguration bleibt) – so, wie Checkmk es für Distributions-Upgrades beschreibt |
+| Upgrade | apt: `upgrade --without-new-pkgs`, dann `dist-upgrade`; zypper: `zypper dup`; Leapp: `leapp upgrade` (lädt alles vor dem Neustart) |
+| Neustart | warten, bis das System mit dem neuen OS antwortet (bis 120 Minuten; Leapp startet zweimal) |
+| Checkmk zurück | dieselbe Checkmk-Version für das neue OS installieren, Versions-Link zurück, Site starten, prüfen (Dienste, Version, Weboberfläche) |
+| Danach | Paketquellen zeigen auf das neue OS, Stand und Paketliste neu erfasst. Weitere OS-Updates kommen aus dem neuen Profil |
+
+Geht danach etwas schief, versucht das Programm, die Site wieder zu starten, und meldet laut „Handarbeit nötig“.
+**Ein OS-Upgrade lässt sich nicht zurückdrehen** – vor der Freigabe Snapshots bzw. Backups der VMs anlegen.
+
+### Wege je Betriebssystem
+
+| Betriebssystem | Weg | Hinweis |
+|---|---|---|
+| Ubuntu, Debian | apt über den Tunnel | Ubuntu: LTS zu LTS |
+| RHEL | Leapp (`--no-rhsm`, Ziel-Repos aus dem Spiegel) | RHEL-Repos brauchen eine Subscription (Spiegel-Adressen eintragen) |
+| Oracle Linux | Leapp von Oracle (`--oraclelinux`) | |
+| AlmaLinux, CentOS Stream | ELevate (Leapp + `leapp-data-…`) | das ELevate-Repo wird automatisch mitgespiegelt |
+| openSUSE Leap | `zypper dup` | 15.6 → 16.0 |
+| Rocky Linux | – | kein unterstützter Weg (ELevate seit 11/2025 ohne Rocky): neu installieren |
+| SLES 15 → 16 | – | nur über das SUSE Distribution Migration System mit Registrierung (Live-Image) – von Hand |
+
+Nur Ubuntu ist im Labor erprobt; die anderen Wege sind eingebaut, aber noch nicht an echten Systemen getestet.
+
+### Voraussetzungen
+
+- **Checkmk:** Die installierte Version muss es genau so für das neue OS geben (z. B. Ubuntu 26.04 ab Checkmk
+  2.5.0p1). Fehlt sie, steht das beim Upgrade-Weg („Checkmk 2.5.0 gibt es (noch) nicht für …“) – vorher Checkmk
+  auf eine Version bringen, die es für beide Betriebssysteme gibt.
+- **Labor:** ein Labor-System mit dem alten OS. Nach dem Test läuft es auf dem neuen OS – für Tests des alten OS
+  danach ein zweites Labor-System anlegen oder einen Snapshot zurückspielen. Mehrere Labor-Systeme mit
+  verschiedenen Betriebssystemen sind möglich (Menü **2 → l**); getestet wird jeweils auf dem passenden.
+- **Vorbereitung ab 0.6.0** auf allen Systemen (Hilfsprogramm, Menü **2** → System → **4**).
+- **Platz** auf dem Update-Server: das neue OS wird zusätzlich gespiegelt.
+
+### Von Hand
+
+| Aufgabe | Terminal | Weboberfläche |
+|---|---|---|
+| Upgrade-Wege und Stand | **f → u**, `updatemanager-checkmk os-upgrade` | *Freigaben → OS-Upgrades* |
+| Labortest | **f → u → 1**, `os-upgrade labtest ubuntu-noble` | Labortest starten |
+| Testergebnis | **f → u → 2**, `os-upgrade test-result ubuntu-noble ok --kommentar "…"` | Testergebnis eintragen |
+| Freigeben | **f → u → 3**, `os-upgrade release ubuntu-noble [--only kunde_a,kunde_b]` | Freigeben … |
+| Zurückziehen | **f → u → 4**, `os-upgrade revoke ubuntu-noble [--only kunde_a]` | Zurückziehen … |
+| Jetzt statt im Fenster | **f → u → 5**, `os-upgrade run [--only kunde_a]` | Freigegebene jetzt ausführen |
+
+Einstellungen (`conf/config.json` → `os_upgrade`, Weboberfläche *Freigaben → Regeln*): `enabled` (im Wartungsfenster
+an/aus), `min_minutes_left` (90), `max_per_window` (0 = ohne Grenze), `reboot_timeout_min` (120), `downtime_min` (180).
 
 ## Export und Import (Archiv)
 
@@ -924,31 +1009,16 @@ Diese Meldungen kommen sofort und unabhängig von „nur bei Problemen“ – je
 | Labor: technische Prüfung bestanden / FEHLGESCHLAGEN | nach jedem Labortest | Ergebnis je Labor-System mit Details, Hinweis „bleibt im Labor installiert“, nächster Schritt, Log |
 | Freigegeben / Freigabe zurückgezogen | bei jeder Freigabe | wer, Regel, Kommentar, Test ja/nein |
 | Freigaben warten | täglich, wenn ein Stand länger als *N* Tage (Standard 3) auf eine Handlung wartet: manuelle Freigabe offen, Test fehlgeschlagen, Labortest steht aus | Liste mit dem nötigen Schritt; je Stand höchstens alle *N* Tage |
-| Neue OS-Major-Version verfügbar | einmal je System und neuer Version | z. B. *kunde_a: Ubuntu 22.04 → ubuntu 26.04*. **Es wird kein Upgrade eingespielt.** |
+| Neue OS-Major-Version verfügbar | einmal je System und neuer Version | z. B. *kunde_a: Ubuntu 22.04 → ubuntu 26.04*. Eingespielt wird erst nach Labortest und deiner Freigabe (Kapitel „OS-Upgrades“). |
+| OS-Upgrade | Labortest (bestanden/fehlgeschlagen), Freigabe, je System im Wartungsfenster | Weg, Labor-System, alle Schritte; bei einem Fehler, was zu tun ist |
 
 **Neue OS-Major-Version:** Grundlage ist eine eingebaute Tabelle der neuesten Versionen (Ubuntu 26.04, Debian 13,
 RHEL/Rocky/Alma/Oracle 10, SLES/Leap 16 – Stand Dezember 2026). Sie lässt sich in Menü **5 → 3 → 7** anpassen, z. B.
 um eine neue Version zu ergänzen oder erst zu melden, wenn Checkmk sie unterstützt. Anzeige jederzeit:
 `updatemanager-checkmk os-majors`, Status-Übersicht und Service *Updatemanager OS-Versionen*.
 
-**OS-Major-Upgrade von Hand** (z. B. Ubuntu 24.04 → 26.04). Der Update-Manager spielt es nicht selbst ein. Eilig ist
-es nur, wenn die alte Version aus dem Support fällt (Ubuntu 24.04: Standard-Support bis 2029). Ablauf je System,
-zuerst das Labor, dann die Kunden, der Master zuletzt:
-
-1. **Voraussetzung:** Die installierte Checkmk-Version muss es genau so auch für die neue OS-Version geben
-   (Checkmk 2.5 für Ubuntu 26.04 ab 2.5.0p1). Steht eine Site darunter (z. B. auf 2.5.0), zuerst Checkmk aktualisieren.
-2. Snapshot der VM bzw. Backup. Das Checkmk-Paket derselben Version für die neue OS-Version bereitlegen
-   (z. B. `check-mk-community-2.5.0p24_0.resolute_amd64.deb`, Signatur prüfen).
-3. Auf dem System: `omd stop SITE`, `mv -v /opt/omd/sites/SITE/{,_}version`,
-   `apt remove -y check-mk-community-2.5.0p24` (Konfiguration bleibt).
-4. Paketquellen für das Upgrade: `/etc/apt/sources.list.d/updatemanager.sources` beiseitelegen, die Originale aus
-   `/root/updatemanager-backup-sources/` zurück nach `/etc/apt/sources.list.d/`. `do-release-upgrade` braucht
-   Zugriff auf die Ubuntu-Server (Internet oder Proxy) – über den Tunnel geht das nicht.
-5. `sudo do-release-upgrade`, danach neu starten.
-6. `mv -v /opt/omd/sites/SITE/{_,}version`, `apt install ./check-mk-…resolute_amd64.deb`, `omd start SITE`.
-7. Im Update-Manager: System neu vorbereiten (Menü **2** → System → **4**, schreibt die Paketquellen für die neue
-   Version), dann Hauptmenü **a**. Der nächste Repo-Sync legt das Profil der neuen Version an, spiegelt es und lädt
-   die Checkmk-Pakete dafür. Bis ein Stand davon in Repo 2 liegt, bekommt das System keine OS-Updates.
+**OS-Upgrade:** Wie eine neue Major-Version getestet, freigegeben und eingespielt wird, steht im Kapitel
+„OS-Upgrades (neue Major-Version des Betriebssystems)“.
 
 ### Teams-Kanal einrichten
 
@@ -1117,7 +1187,7 @@ Firewall des Update-Servers nur für das NOC-Netz öffnen.
 | (oben) | **Wartet auf dich**: was eine Handlung braucht, mit dem Menü, in dem es weitergeht; nächstes Wartungsfenster |
 | e | Einrichtung abschließen (nur solange etwas offen ist) |
 | 1 Übersicht | pro System: Betriebssystem, offene OS-Updates, Checkmk-Version und was der nächste Lauf tut; blockierte Major-Updates mit Grund; Repo 1 und Repo 2 |
-| f Freigaben | Repo 1 und Repo 2 untereinander · **1** freigeben · **2** Labortest starten · **3** Testergebnis eintragen · **4** Freigabe zurückziehen · **5** Regeln (Voreinstellungen) · **6** Aufbewahrung · **7** Labortest-Einstellungen · **8** ältere Stände und Verlauf · **x** Export/Import |
+| f Freigaben | Repo 1 und Repo 2 untereinander · **1** freigeben · **2** Labortest starten · **3** Testergebnis eintragen · **4** Freigabe zurückziehen · **5** Regeln (Voreinstellungen) · **6** Aufbewahrung · **7** Labortest-Einstellungen · **8** ältere Stände und Verlauf · **u** OS-Upgrades · **x** Export/Import |
 | 2 Systeme | Tabelle aller Systeme (Master, Kunden, Labor) · **n** Kunden anlegen · **l** Labor-System anlegen · Nummer → System: **1** bearbeiten, **2** (de)aktivieren, **3** Verbindung testen, **4** vorbereiten, **5** erfassen, **6/7** OS-/Checkmk-Update (Kunden), **9** löschen; beim Master **2** REST-API testen |
 | 3 Updates jetzt | **1** Vorprüfung · **2** OS-Update · **3** Checkmk-Update · **4** kompletter Wartungslauf · **5** einzelnes System (→ Menü 2) |
 | 4 Zeitplan | Wartungsfenster (Tage, Uhrzeit, Zeitzone), Parallelität, Downtime-Dauer, Timer an/aus |
@@ -1223,6 +1293,11 @@ Danach neu installieren wie im Schnellstart beschrieben.
 
 | Meldung | Ursache / Lösung |
 |---|---|
+| OS-Upgrade: „Hilfsprogramm für OS-Upgrades fehlt“ | System vor 0.6.0 vorbereitet → Vorbereitung erneut ausführen (Menü **2** → System → **4**) |
+| OS-Upgrade: „Probelauf: Paketabhängigkeiten nicht lösbar“ | Spiegel des neuen OS unvollständig (Repo-Sync gelaufen? Fehler im Log?) – Paketquellen wurden zurückgestellt, nichts verändert |
+| OS-Upgrade: „Leapp meldet Blocker: …“ | Bericht `/var/log/leapp/leapp-report.txt` auf dem System lesen, Ursache beheben (z. B. `leapp answer …`), Labortest erneut starten |
+| OS-Upgrade: „Checkmk … für … nicht in Repo 2“ | dieselbe Checkmk-Version fehlt für das neue OS: Version freigeben, die es für beide gibt, oder Checkmk vorher aktualisieren |
+| Spiegel des neuen OS: Signaturfehler beim Anlegen | Schlüssel des Herstellers fehlt in aptly: `sudo apt install --only-upgrade ubuntu-keyring debian-archive-keyring`, dann Update-Server neu einrichten (Menü **5 → 5**) |
 | `Release file … is not valid yet` | Uhr auf dem Satelliten falsch → NTP einrichten, Vorprüfung zeigt die Abweichung |
 | `Repo 2 (Freigabe) über Tunnel nicht erreichbar` | nginx läuft nicht / Repo noch nicht veröffentlicht (Menü 5 → 5 → 1) · Port 3142 auf dem Satelliten belegt (alter Tunnel) · `AllowTcpForwarding no` |
 | `Repo 1 (Test) über Tunnel nicht erreichbar` | nur Labor/„auch Ungetestetes“: nginx kennt Repo 1 noch nicht (Menü 5 → 5 → 2) · Port 3143 auf dem Satelliten belegt |
@@ -1258,10 +1333,11 @@ Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 6) · Timer: `systemctl li
 
 ---
 
-## Grenzen (Stand 0.5.5)
+## Grenzen (Stand 0.6.0)
 
-- **OS-Release-Upgrades** (z. B. Ubuntu 24.04 → 26.04) bleiben manuell – der Update-Manager meldet nur, wo eine
-  neue Major-Version verfügbar ist (Ablauf von Hand: Kapitel „Benachrichtigungen“, „Neue OS-Major-Version“).
+- **OS-Upgrades:** nur der Ubuntu-Weg ist im Labor erprobt. Debian, Leapp (RHEL, Oracle, AlmaLinux, CentOS Stream)
+  und openSUSE Leap sind eingebaut, aber ungetestet. Rocky Linux und SLES 15 → 16 nur von Hand. Ein OS-Upgrade
+  lässt sich nicht zurückdrehen.
 - Export: je Betriebssystem der aktuell veröffentlichte Stand (keine älteren Stände). Ein Import legt einen neuen
   Stand an; Repo 2 des Ziels ändert sich nur mit `--repo freigabe`.
 - Der Labortest prüft Update, Dienste, Weboberfläche und optional die REST-API. Fachliche Tests (z. B. ob alle

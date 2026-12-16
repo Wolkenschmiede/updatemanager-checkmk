@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.5.5-46C8A8">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.6.0-46C8A8">
   <img alt="Python" src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white">
   <img alt="Abhängigkeiten" src="https://img.shields.io/badge/abh%C3%A4ngigkeiten-keine-46C8A8">
   <img alt="Checkmk" src="https://img.shields.io/badge/Checkmk-2.x-F0B24A">
@@ -74,6 +74,10 @@ updatemanager-checkmk macht daraus einen automatischen, nachvollziehbaren Ablauf
 - 🔬 **Labortest** – Neue Stände werden nach dem Sync automatisch auf Labor-Systemen eingespielt und technisch
   geprüft (Dienste, Version, Weboberfläche, Rollback bei Fehler). Die Version bleibt im Labor installiert – für die
   eigene Prüfung vor der Freigabe.
+- ⬆️ **OS-Upgrades** – Neue Major-Version des Betriebssystems (z. B. Ubuntu 24.04 → 26.04) wie bei Checkmk: das
+  neue OS wird gespiegelt, auf einer Labor-VM mit dem alten OS getestet, von dir für ausgewählte Systeme freigegeben
+  und im Wartungsfenster nacheinander eingespielt, der Master zuletzt. Mehrere Labor-VMs mit verschiedenen
+  Betriebssystemen möglich. Wege: apt (Ubuntu, Debian), Leapp (RHEL, Oracle, AlmaLinux, CentOS Stream), zypper (Leap).
 - 🧪 **Labormodus** – setzt Testsysteme auf ältere Checkmk- und OS-Stände zurück, um den kompletten Ablauf zu üben.
 - 🐍 **Ohne Abhängigkeiten** – Python 3, nur Standardbibliothek. Menü mit Einrichtungsassistent, alles auch als CLI-Befehl.
 
@@ -121,6 +125,7 @@ Ohne Lauf kein Tunnel, ohne Tunnel keine Pakete: Updates kommen nur aus dem gest
 | mindestens eine Remote Site nicht erfolgreich | Master bleibt, Bericht |
 | neue Major-Version, alle Regeln erfüllt | Major-Schritt: erst Remote Sites, dann Master |
 | neue Major-Version, Regel verletzt | blockiert, Meldung (z. B. „OS-Upgrade nötig“) |
+| neue OS-Major-Version, Upgrade freigegeben | OS-Upgrade nach den Updates, ein System nach dem anderen, Master zuletzt |
 | Edition weicht ab | blockiert, Meldung |
 | Vorprüfung fehlgeschlagen | überspringen, Bericht |
 
@@ -144,6 +149,10 @@ Ohne Lauf kein Tunnel, ohne Tunnel keine Pakete: Updates kommen nur aus dem gest
   z. B. „Betriebssysteme nach bestandenem Labortest + 1 Tag Wartezeit, Checkmk nur von Hand“. Freigegeben wird genau
   die getestete Datei (SHA256), mit signiertem Protokoll. Danach verschwindet sie aus Repo 1.
 - **Zurückziehen** setzt Repo 2 auf den vorherigen Stand zurück.
+- **OS-Upgrades** (neue Major-Version des Betriebssystems) laufen genauso – Labortest auf einer Labor-VM mit dem alten
+  OS, Freigabe immer von Hand und für ausgewählte Systeme (Menü `f → u`, Weboberfläche *Freigaben → OS-Upgrades*).
+  Vor jedem Eingriff ein Probelauf; scheitert er, bleibt das System unverändert. Ein OS-Upgrade lässt sich nicht
+  zurückdrehen – vorher Snapshot der VM.
 
 ## Weboberfläche
 
@@ -233,6 +242,7 @@ und per `updatemanager-checkmk checklist`.
 | Was wartet auf mich? | Hauptmenü oben · `updatemanager-checkmk todo` |
 | Alles neu prüfen und einlesen | `a` · `updatemanager-checkmk refresh` |
 | Freigeben, Labortest, Regeln | `f` |
+| OS-Upgrade (neue Major-Version) testen und freigeben | `f → u` |
 | Neuen Kunden anbinden (anlegen, vorbereiten, testen) | `2 → n` |
 | Labor-System anlegen | `2 → l` |
 | Master ändern | `2 → Master → 1` |
@@ -268,7 +278,8 @@ Sicherheitslücke gefunden? Siehe [SECURITY.md](SECURITY.md).
 - Repo 1/Repo 2 mit Labortest und Freigaben ist neu (0.5.x): mit Tests gegen echtes aptly/createrepo_c abgedeckt,
   die Labor-VM läuft im Testaufbau – Erfahrungen aus dem Betrieb folgen.
 - Debian, die EL-Familie und SUSE sind eingebaut, aber noch nicht an echten Systemen geprüft.
-- OS-Release-Upgrades (z. B. Ubuntu 22.04 → 24.04) bleiben manuell; das Programm meldet, wenn sie nötig werden.
+- OS-Upgrades (0.6.0): nur der Ubuntu-Weg ist im Labor erprobt; Debian, Leapp und openSUSE Leap sind eingebaut, aber
+  ungetestet. Rocky Linux und SLES 15 → 16 nur von Hand (kein Weg über den Tunnel).
 - Download-Pfade für kommerzielle Editionen sind noch nicht mit echten Zugangsdaten geprüft.
 - E-Mail-Benachrichtigung ist nicht eingebaut (Teams und Checkmk-Services schon).
 
