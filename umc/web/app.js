@@ -895,16 +895,17 @@ async function testResultDialog(stream, e, pid) {
     onOk: () => { if (!note.value.trim()) throw new Error("Bitte kurz beschreiben, was getestet wurde."); } });
   if (ok) startJob({ cmd: "test-result", ...relTarget(stream, e, pid), ok: !!good.value, comment: note.value.trim() });
 }
+let LT_START = "labor";       // Ausgangsstand des Labortests (Einstellung), gesetzt beim Laden der Freigaben
 function labtestBtn(stream, e, pid) {
   return h("button", { class: "btn sm", text: "Labortest", onclick: async () => {
     const body = { cmd: "labtest", ...relTarget(stream, e, pid) };
     if (stream === "checkmk") {
-      const reset = h("input", { type: "checkbox", checked: true });
+      const reset = h("input", { type: "checkbox", checked: LT_START === "produktiv" });
       const ok = await dialog({ title: `Labortest: ${relName(stream, e, pid)}`, ok: "Starten",
-        body: h("div", { class: "stack" }, h("p", { text: "Spielt die Version auf den Labor-Systemen ein – genau wie im Wartungsfenster – und prüft danach Dienste, Version und Weboberfläche." }),
-          h("label", { class: "check" }, reset, h("span", {}, "Labor-Site vorher auf den Produktivstand zurücksetzen", h("small", { text: "empfohlen – so wird genau der Schritt der Kunden getestet" })))) });
+        body: h("div", { class: "stack" }, h("p", { text: "Spielt die Version auf den Labor-Systemen ein – genau wie im Wartungsfenster – und prüft danach technisch Dienste, Version und Weboberfläche. Die Version bleibt danach im Labor installiert, damit du selbst prüfen kannst." }),
+          h("label", { class: "check" }, reset, h("span", {}, "Labor-Site vorher auf den Produktivstand zurücksetzen", h("small", { text: "sonst ab dem im Labor installierten Stand" })))) });
       if (!ok) return;
-      if (!reset.checked) body.no_reset = true;
+      if (reset.checked) body.from_production = true;
       startJob(body);
     } else startJob(body, `${relName(stream, e, pid)} jetzt auf den Labor-Systemen einspielen (ggf. mit Neustart)?`);
   } });
@@ -1005,7 +1006,8 @@ function rulesPanel(v) {
     const o = (rel.os_profile || {})[p.id] || {};
     return { id: p.id, label: p.label, m: modeSel(o.mode || "", true), w: num(o.wait_days ?? rel.os.wait_days, 0, 60), l: ohne(o.ohne_labor || rel.os.ohne_labor) };
   });
-  const lt = Object.fromEntries(["auto", "checkmk", "os", "major", "reset", "web_check"].map(k => [k, chk(r.labtest[k])]));
+  const lt = Object.fromEntries(["auto", "checkmk", "os", "major", "rollback", "web_check"].map(k => [k, chk(r.labtest[k])]));
+  lt.start = chk(r.labtest.start === "produktiv");
   const nt = { new_versions: chk(r.notify.new_versions), test_results: chk(r.notify.test_results), os_major: chk(r.notify.os_major),
     remind_days: num(r.notify.remind_days, 0, 60) };
   const ret = Object.fromEntries(["test", "freigabe"].map(k => [k, { c: num(r.retention[k].checkmk_versions, 1, 200),
@@ -1019,7 +1021,7 @@ function rulesPanel(v) {
       release: { checkmk: { mode: f.cm.value, wait_days: f.cmw.value }, major_manual: f.major.checked,
         os: { mode: f.os.value, wait_days: f.osw.value, ohne_labor: f.osl.value }, os_profile },
       retention: Object.fromEntries(Object.entries(ret).map(([k, x]) => [k, { checkmk_versions: x.c.value, os_snapshots: x.o.value, max_age_days: x.a.value }])),
-      labtest: Object.fromEntries(Object.entries(lt).map(([k, el]) => [k, el.checked])),
+      labtest: Object.fromEntries(Object.entries(lt).map(([k, el]) => [k, k === "start" ? (el.checked ? "produktiv" : "labor") : el.checked])),
       notify: { new_versions: nt.new_versions.checked, test_results: nt.test_results.checked, os_major: nt.os_major.checked,
         remind_days: nt.remind_days.value,
         os_latest: Object.fromEntries(latest.value.split(",").map(x => x.trim()).filter(Boolean).map(x => x.split("=").map(y => y.trim()))) },
@@ -1045,7 +1047,9 @@ function rulesPanel(v) {
       h("div", { class: "stack" },
         ck(lt.auto, "Nach dem Repo-Sync automatisch testen", "neuer OS-Stand je Betriebssystem, je Checkmk-Zweig die neueste Version"),
         ck(lt.checkmk, "Checkmk-Versionen testen"), ck(lt.major, "auch neue Major-Versionen testen", "die Freigabe bleibt trotzdem manuell"),
-        ck(lt.os, "OS-Stände testen"), ck(lt.reset, "Labor-Site vorher auf den Produktivstand zurücksetzen", "empfohlen"),
+        ck(lt.os, "OS-Stände testen"),
+        ck(lt.start, "Labor-Site vor jedem Test auf den Produktivstand zurücksetzen", "aus = ab dem im Labor installierten Stand; die getestete Version bleibt installiert"),
+        ck(lt.rollback, "Technische Prüfung fehlgeschlagen: zurück auf den Stand vor dem Update"),
         ck(lt.web_check, "Weboberfläche der Site prüfen")),
       h("div", { class: "group-title", text: "Teams-Meldungen (sofort, unabhängig von „nur bei Problemen“)" }),
       h("div", { class: "stack" },
@@ -1071,7 +1075,7 @@ function findEntry(v, it) {
 function testDetails(e) {
   const t = e && e.test;
   if (!t) return null;
-  return h("details", { class: "pkgs" }, h("summary", { text: `Labortest ${t.ok ? "bestanden" : "fehlgeschlagen"} – Details` }),
+  return h("details", { class: "pkgs" }, h("summary", { text: `${t.by === "labortest" ? "Technische Prüfung" : "Test"} ${t.ok ? "bestanden" : "fehlgeschlagen"} – Details` }),
     h("div", { class: "keybox" }, (t.systems || []).length ? t.systems.map(s => h("div", { text: `${s.ok === true ? "✓" : s.ok === false ? "✗" : "–"} ${s.name}: ${s.msg}` }))
       : h("div", { text: t.comment || "–" }), t.log ? h("div", { class: "mute", text: `Log: ${t.log}` }) : null));
 }
@@ -1126,9 +1130,10 @@ function labPanelFor(v) {
   const labs = v.labs;
   return h("div", { class: "panel" },
     h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "Labor-Systeme" }),
-      h("p", { text: "Test-VMs wie beim Kunden. Bekommen Repo 2 und Repo 1 und werden nur beim Labortest aktualisiert – nie im Wartungsfenster." })),
+      h("p", { text: "Test-VMs wie beim Kunden. Bekommen Repo 2 und Repo 1 und werden nur beim Labortest aktualisiert – nie im Wartungsfenster. Die getestete Version bleibt installiert, damit du selbst prüfen kannst." })),
       h("div", { class: "actions" },
         h("button", { class: "btn sm", text: "Labor-System anlegen", onclick: () => editSystem(null, false, true) }),
+        labs.some(l => l.site && l.enabled) ? h("button", { class: "btn sm", text: "Labor zurücksetzen", onclick: () => labResetDialog(labs) }) : null,
         h("button", { class: "btn sm primary", text: "Labortest starten", onclick: () => startJob({ cmd: "labtest", stream: "offen" }, "Alles Neue aus Repo 1 jetzt auf den Labor-Systemen testen?") }))),
     labs.length ? h("div", { class: "tablewrap" }, h("table", { class: "t" },
       h("thead", {}, h("tr", {}, ["Name", "Adresse", "Site", "Betriebssystem", "Checkmk", ""].map(t => h("th", { text: t })))),
@@ -1141,6 +1146,23 @@ function labPanelFor(v) {
     v.tests.length ? h("div", { class: "panel-body" }, h("div", { class: "cell-k", text: "Letzte Labortests" }),
       h("ul", { class: "list" }, v.tests.map(t => h("li", {}, h("span", { class: `tag ${t.ok ? "ok" : "bad"}`, text: t.ok ? "OK" : "Fehler" }),
         h("div", { class: "grow" }, h("div", { text: t.what }), h("div", { class: "small mute", text: `${fmtTime(t.time, true)} · ${t.by}` })))))) : null);
+}
+async function labResetDialog(labs) {
+  const sel = labs.filter(l => l.site && l.enabled);
+  const who = h("select", {}, sel.length > 1 ? h("option", { value: "", text: "alle Labor-Systeme" }) : null,
+    sel.map(l => h("option", { value: l.name, text: `${l.name} – Site ${l.site}, Checkmk ${l.checkmk || "?"}` })));
+  const target = h("select", {}, h("option", { value: "vorher", text: "Stand vor dem letzten Labortest (nächstältere Version mit Backup)" }),
+    h("option", { value: "produktiv", text: "Produktivstand (neueste Version in Repo 2)" }), h("option", { value: "version", text: "bestimmte Version …" }));
+  const ver = h("input", { placeholder: "z. B. 2.5.0p24", class: "mono" });
+  const verRow = h("div", { hidden: true }, field("Version", ver));
+  target.onchange = () => { verRow.hidden = target.value !== "version"; };
+  const ok = await dialog({ title: "Labor zurücksetzen", ok: "Zurücksetzen", danger: true,
+    body: h("div", { class: "stack" },
+      h("p", { text: "Setzt die Labor-Site auf eine ältere Checkmk-Version – aus einem Backup im Labor. Der aktuelle Stand wird vorher gesichert. Der nächste Labortest installiert die neue Version wieder darüber." }),
+      field("Labor-System", who), field("Zurück auf", target), verRow),
+    onOk: () => { if (target.value === "version" && !/^\d+\.\d+\.\d+(p\d+)?$/.test(ver.value.trim())) throw new Error("Version im Format 2.5.0p24 angeben."); } });
+  if (!ok) return;
+  startJob({ cmd: "lab-reset", target: target.value === "version" ? ver.value.trim() : target.value, only: who.value ? [who.value] : [] });
 }
 function exportPanelFor(v) {
   return h("div", { class: "panel" },
@@ -1180,6 +1202,7 @@ async function pageReleases(tab) {
   tab = RTABS.some(t => t[0] === tab) ? tab : "repos";
   crumbs("Freigaben", RTABS.find(t => t[0] === tab)[1]);
   const [v, ov] = await Promise.all([api("GET", "/api/releases"), refreshOverview()]);
+  LT_START = (v.rules && v.rules.labtest && v.rules.labtest.start) || "labor";
   const content = $("#content");
   const head = h("div", { class: "page-head" },
     h("div", {}, h("h1", { text: "Freigaben" }),

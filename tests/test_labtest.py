@@ -173,6 +173,19 @@ def entry(ver):
 
 
 class ConfigTest(unittest.TestCase):
+    def test_old_reset_setting_is_migrated(self):
+        cfg = base_cfg()
+        cfg["labtest"].pop("start")
+        cfg["labtest"]["reset"] = True
+        config.save(cfg)
+        try:
+            loaded = config.load()
+        finally:
+            CONF_FILE.unlink()
+        self.assertNotIn("reset", loaded["labtest"])
+        self.assertEqual(loaded["labtest"]["start"], "labor")
+        self.assertTrue(loaded["labtest"]["rollback"])
+
     def test_lab_systems_are_loaded_with_role_and_found_by_name(self):
         cfg = base_cfg()
         cfg["lab_systems"][0].pop("role")
@@ -270,25 +283,87 @@ class CheckmkLabTest(unittest.TestCase):
         self.assertTrue(any("omd backup -N labor" in r and "/basis/labor_2.5.0p1_" in r for r in upd.remote.runs))
         self.assertEqual([h["event"] for h in e["history"]][-2:], ["im_test", "test_ok"])
 
-    def test_newer_lab_is_reset_to_production_first(self):
+    def test_newer_lab_tests_from_installed_version(self):
+        # Standard: kein Zuruecksetzen – das Labor steht auf der zuletzt getesteten Version (p2), getestet wird p2 -> p3
         upd = FakeUpd(self.cfg, {"labor1": "2.5.0p2"})
+        add_cmk("2.5.0p3")
+        with mock.patch.object(Lab, "checkmk_back", side_effect=AssertionError("kein Zuruecksetzen erwartet")):
+            self.assertTrue(LabTest(upd).checkmk("2.5.0p3"))
+        self.assertEqual(upd.calls, [("update", "labor1", "2.5.0p3")])
+        self.assertNotIn("zurückgesetzt", entry("2.5.0p3")["test"]["comment"])
+        self.assertEqual(upd.ver["labor1"], "2.5.0p3")          # bleibt installiert
 
-        def back(self_lab, t, target):
+    def test_production_start_resets_first(self):
+        upd = FakeUpd(self.cfg, {"labor1": "2.5.0p2"})
+        backs = []
+
+        def back(self_lab, t, target, fetch=True):
+            backs.append((target, fetch))
             upd.ver[t["name"]] = target
             return True, f"-> {target}"
         add_cmk("2.5.0p3")
         with mock.patch.object(Lab, "checkmk_back", back):
-            self.assertTrue(LabTest(upd).checkmk("2.5.0p3"))
-        self.assertIn("auf 2.5.0p1 zurückgesetzt", entry("2.5.0p3")["test"]["comment"])
+            self.assertTrue(LabTest(upd).checkmk("2.5.0p3", start="produktiv"))
+        self.assertIn("auf 2.5.0p1 zurückgesetzt (Produktivstand)", entry("2.5.0p3")["test"]["comment"])
+        self.assertEqual(backs, [("2.5.0p1", False)])            # nichts nachladen
         self.assertEqual(upd.ver["labor1"], "2.5.0p3")
 
-    def test_without_reset_lab_on_same_version_is_not_testable(self):
+    def test_lab_on_same_version_is_reset_automatically(self):
         upd = FakeUpd(self.cfg, {"labor1": "2.5.0p2"})
-        self.assertIsNone(LabTest(upd).checkmk("2.5.0p2", reset=False))
-        e = entry("2.5.0p2")
-        self.assertEqual(e["status"], "neu")
-        self.assertIn("Rücksetzen ist ausgeschaltet", e["abort"]["reason"])
+
+        def back(self_lab, t, target, fetch=True):
+            upd.ver[t["name"]] = target
+            return True, f"-> {target}"
+        with mock.patch.object(Lab, "checkmk_back", back):
+            self.assertTrue(LabTest(upd).checkmk("2.5.0p2"))
+        self.assertIn("auf 2.5.0p1 zurückgesetzt (Labor stand schon auf 2.5.0p2)", entry("2.5.0p2")["test"]["comment"])
+        self.assertEqual(upd.calls, [("update", "labor1", "2.5.0p2")])
+
+    def test_lab_on_same_version_without_older_stand_is_not_testable(self):
+        reset_state()
+        add_cmk("2.5.0p2")                                       # nichts freigegeben, kein Backup
+        upd = FakeUpd(self.cfg, {"labor1": "2.5.0p2"})
+        self.assertIsNone(LabTest(upd).checkmk("2.5.0p2"))
+        self.assertIn("kein älterer Stand", entry("2.5.0p2")["abort"]["reason"])
         self.assertFalse(upd.calls)
+
+    def test_failed_checks_roll_back_to_previous_version(self):
+        upd = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
+        upd.remote.web = "000"
+        backs = []
+
+        def back(self_lab, t, target, fetch=True):
+            backs.append(target)
+            upd.ver[t["name"]] = target
+            return True, f"-> {target}"
+        with mock.patch.object(Lab, "checkmk_back", back):
+            self.assertFalse(LabTest(upd).checkmk("2.5.0p2"))
+        self.assertEqual(backs, ["2.5.0p1"])
+        self.assertIn("zurück auf 2.5.0p1", entry("2.5.0p2")["test"]["comment"])
+        self.assertEqual(upd.ver["labor1"], "2.5.0p1")
+        # ohne Rollback bleibt die fehlerhafte Version zur Analyse stehen
+        self.cfg["labtest"]["rollback"] = False
+        upd2 = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
+        upd2.remote.web = "000"
+        with mock.patch.object(Lab, "checkmk_back", side_effect=AssertionError("kein Rollback erwartet")):
+            self.assertFalse(LabTest(upd2).checkmk("2.5.0p2"))
+        self.assertEqual(upd2.ver["labor1"], "2.5.0p2")
+
+    def test_manual_reset(self):
+        upd = FakeUpd(self.cfg, {"labor1": "2.5.0p3"})
+        backs = []
+
+        def back(self_lab, t, target, fetch=True):
+            backs.append((target, fetch))
+            return True, f"-> {target}"
+        bk = {"2.5.0p2": "/b/labor_2.5.0p2_x.tar.gz", "2.5.0p1": "/b/basis/labor_2.5.0p1_x.tar.gz",
+              "2.5.0p3": "/b/labor_2.5.0p3_x.tar.gz"}
+        with mock.patch.object(Lab, "checkmk_back", back), mock.patch.object(Lab, "backups", lambda self_lab, t: bk):
+            self.assertTrue(LabTest(upd).reset())
+            self.assertTrue(LabTest(upd).reset(["labor1"], "produktiv"))
+            self.assertTrue(LabTest(upd).reset(None, "2.5.0p1"))
+            self.assertFalse(LabTest(upd).reset(["kunde_a"]))
+        self.assertEqual(backs, [("2.5.0p2", False), ("2.5.0p1", False), ("2.5.0p1", False)])
 
     def test_older_lab_is_brought_to_production_first(self):
         add_cmk("2.5.0p3")
@@ -302,15 +377,17 @@ class CheckmkLabTest(unittest.TestCase):
         upd.fail_update = True
         self.assertFalse(LabTest(upd).checkmk("2.5.0p2"))
         self.assertEqual(entry("2.5.0p2")["status"], "test_fehler")
+        self.assertIn("automatischer Rollback auf 2.5.0p1", entry("2.5.0p2")["test"]["comment"])
         # erneuter Test nach Korrektur, diesmal antwortet die Weboberflaeche nicht
-        upd2 = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
-        upd2.remote.web = "000"
-        self.assertFalse(LabTest(upd2).checkmk("2.5.0p2"))
-        self.assertIn("Weboberfläche antwortet nicht", entry("2.5.0p2")["test"]["comment"])
-        upd3 = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
-        upd3.remote.omd_rc = 1
-        self.assertFalse(LabTest(upd3).checkmk("2.5.0p2"))
-        self.assertIn("Dienste laufen nicht: rrdcached", entry("2.5.0p2")["test"]["comment"])
+        with mock.patch.object(Lab, "checkmk_back", lambda self_lab, t, v, fetch=True: (True, f"-> {v}")):
+            upd2 = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
+            upd2.remote.web = "000"
+            self.assertFalse(LabTest(upd2).checkmk("2.5.0p2"))
+            self.assertIn("Weboberfläche antwortet nicht", entry("2.5.0p2")["test"]["comment"])
+            upd3 = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
+            upd3.remote.omd_rc = 1
+            self.assertFalse(LabTest(upd3).checkmk("2.5.0p2"))
+            self.assertIn("Dienste laufen nicht: rrdcached", entry("2.5.0p2")["test"]["comment"])
 
     def test_unreachable_lab_aborts_and_notifies_once(self):
         upd = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
@@ -334,9 +411,14 @@ class CheckmkLabTest(unittest.TestCase):
                 mock.patch("umc.notify.Notifier.send", lambda self, *a, **k: sent.append(a) or (True, None)):
             LabTest(upd).checkmk("2.5.0p2")
         title, level, lines = sent[0][0], sent[0][1], sent[0][2]
-        self.assertEqual(title, "Labortest bestanden: Checkmk 2.5.0p2")
+        self.assertEqual(title, "Labor: technische Prüfung bestanden – Checkmk 2.5.0p2")
         self.assertEqual(level, "ok")
         self.assertTrue(any("automatisch freigegeben" in x for x in lines))
+        self.assertTrue(any("Bleibt im Labor installiert (labor1)" in x for x in lines))
+        # von Hand freizugeben: bereit fuer die eigene Pruefung
+        self.cfg["release"]["checkmk"] = {"mode": "manuell", "wait_days": 0}
+        self.assertEqual(next_step(self.cfg, "checkmk", entry("2.5.0p2")),
+                         "Bereit für deine Prüfung im Labor und die Freigabe (von Hand).")
 
     def test_candidates_newest_per_branch_major_switch_and_os(self):
         add_cmk("2.5.0p3")

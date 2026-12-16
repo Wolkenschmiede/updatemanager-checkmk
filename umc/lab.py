@@ -75,7 +75,9 @@ class Lab:
         return res
 
     # ============================================================ Checkmk zuruecksetzen
-    def checkmk_back(self, t, target):
+    def checkmk_back(self, t, target, fetch=True):
+        """Site auf eine ältere Version setzen. fetch=False (Labortest): nur Versionen, die schon in einem Repo
+        des Systems liegen – nichts nachladen."""
         name, site = t["name"], t["site"]
         errs, warns, info, prof = self.upd.preflight(t, need_site=True)
         if errs:
@@ -90,6 +92,11 @@ class Lab:
                                                f"{target} nur innerhalb eines Zweigs möglich")
         if info.get("edition") != ed:
             return self.upd._fail(name, "lab", f"Edition der Site ({info.get('edition')}) passt nicht zu {ed}")
+        if not fetch:
+            from .config import repo_kind
+            if target not in self.repo.available_versions(prof, repo_kind(t)):
+                return self.upd._fail(name, "lab", f"Checkmk {target} liegt in keinem Repo mehr – Zurücksetzen "
+                                                   "nicht möglich")
         self.log.step(f"Labor: {name} / Site {site}  Checkmk {cur_base} -> {target}")
 
         # 1. Rueckweg sichern
@@ -101,9 +108,10 @@ class Lab:
             return self.upd._fail(name, "lab", "Sicherung fehlgeschlagen – nichts verändert")
 
         # 2. Zielversion bereitstellen
-        res = self.repo.fetch_version(target, [prof])
-        if res.get(prof["id"]) != "ok":
-            return self.upd._fail(name, "lab", f"Checkmk {target} konnte nicht ins Repo geladen werden")
+        if fetch:
+            res = self.repo.fetch_version(target, [prof])
+            if res.get(prof["id"]) != "ok":
+                return self.upd._fail(name, "lab", f"Checkmk {target} konnte nicht ins Repo geladen werden")
         pkg = f"check-mk-{ed}-{target}"
         from .osprofiles import adapter
         rc, _ = self.remote.run(t, adapter(info["family"])["install"].format(pkg=pkg), tunnel=True, timeout=3600)

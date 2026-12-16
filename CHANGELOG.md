@@ -1,5 +1,25 @@
 # Änderungen
 
+## 0.5.3
+
+Labortest so, wie man im Labor arbeitet: erst technisch prüfen, dann selbst prüfen, dann freigeben.
+
+- **Die getestete Version bleibt im Labor installiert, und der nächste Test startet von dort.** Bisher wurde die
+  Labor-Site vor jedem Checkmk-Test auf den Stand der Kunden (Produktivstand) zurückgesetzt. Jetzt wird ab dem im
+  Labor installierten Stand getestet; die nächste neue Version wird darüber installiert, die alte entfernt
+  (`omd cleanup`). Zurückgesetzt wird nur noch, wenn das Labor schon auf der Version oder neuer steht. Das alte
+  Verhalten gibt es weiter als Einstellung (Menü f → 7, Befehl `labtest checkmk VERSION --produktiv`).
+- **Rollback bei fehlgeschlagener technischer Prüfung:** Laufen nach dem Update nicht alle Dienste, stimmt die Version
+  nicht oder antwortet die Weboberfläche nicht, geht die Labor-Site automatisch zurück auf den Stand vor dem Update
+  (abschaltbar, z. B. um den Fehler im Labor zu untersuchen).
+- **Labor zurücksetzen von Hand:** Menü f → r, Weboberfläche Freigaben → Labor → „Labor zurücksetzen“, Befehl
+  `lab-reset [vorher|produktiv|VERSION]` – z. B. wenn bei den eigenen Tests im Labor etwas kaputtgegangen ist.
+- **Klare Meldungen:** Teams-Karte „Labor: technische Prüfung bestanden – Checkmk …“ mit dem Hinweis, dass die
+  Version im Labor installiert bleibt, und dem nächsten Schritt „Bereit für deine Prüfung im Labor und die Freigabe
+  (von Hand)“. Status in Menü und Weboberfläche: „technische Prüfung bestanden“.
+- Einstellung `labtest.reset` (bis 0.5.2) wird durch `labtest.start` (`labor` | `produktiv`) und
+  `labtest.rollback` ersetzt; bestehende Konfigurationen werden auf `labor` umgestellt.
+
 ## 0.5.2
 
 Fehlerbehebungen nach dem ersten Einsatz von 0.5.1.

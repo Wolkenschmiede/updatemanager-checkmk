@@ -143,7 +143,10 @@ DEFAULTS = {
         "checkmk": True,                 # Checkmk-Versionen testen
         "os": True,                      # OS-Staende testen
         "major": True,                   # auch neue Checkmk-Major-Versionen (Freigabe bleibt manuell)
-        "reset": True,                   # Labor-Site vor dem Test auf den Produktivstand zuruecksetzen
+        "start": "labor",                # Ausgangsstand Checkmk-Test: "labor" = installierter Stand des Labors
+                                         # (neue Version bleibt danach installiert), "produktiv" = vorher auf den
+                                         # Produktivstand (neueste Version in Repo 2) zuruecksetzen
+        "rollback": True,                # technische Pruefung fehlgeschlagen -> zurueck auf den vorherigen Stand
         "web_check": True,               # Weboberflaeche der Site muss nach dem Update antworten
     },
     "web": {
@@ -191,6 +194,11 @@ def migrate(cfg):
         fr = cfg["retention"]["freigabe"]
         fr["os_snapshots"] = max(int(fr["os_snapshots"]), int(keep))
     cfg["repo"]["retention_migrated"] = True
+    lt = cfg.get("labtest", {})
+    if "reset" in lt:                             # bis 0.5.2: Labor immer auf den Produktivstand zuruecksetzen
+        lt.pop("reset")
+        if lt.get("start") not in ("labor", "produktiv"):
+            lt["start"] = "labor"
     from .osprofiles import default_gpg_keys
     for p in cfg.get("os_profiles", {}).values():  # ab 0.4.6: Herstellerschluessel fuer rpm-Spiegel
         if p.get("family") in ("dnf", "zypper") and "gpg_keys" not in p:

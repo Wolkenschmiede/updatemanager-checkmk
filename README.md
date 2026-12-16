@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.5.2-46C8A8">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.5.3-46C8A8">
   <img alt="Python" src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white">
   <img alt="Abhängigkeiten" src="https://img.shields.io/badge/abh%C3%A4ngigkeiten-keine-46C8A8">
   <img alt="Checkmk" src="https://img.shields.io/badge/Checkmk-2.x-F0B24A">
@@ -71,8 +71,9 @@ updatemanager-checkmk macht daraus einen automatischen, nachvollziehbaren Ablauf
 - 🧭 **Leicht zu bedienen** – Terminal-Menü nach Aufgaben geordnet, oben immer „Wartet auf dich“ mit dem Menü, in dem es weitergeht; Voreinstellungen für die Freigabe-Regeln; `?` erklärt jedes Menü.
 - 🔔 **Benachrichtigungen** – Microsoft-Teams-Karte nach jedem Lauf (mit Paketliste), sofort bei neuen Ständen, Labortest-Ergebnissen, wartenden Freigaben und neuen OS-Major-Versionen; Status als Checkmk-Services.
 - 🧹 **Aufräumen** – nicht mehr benötigte Checkmk-Pakete im Repo und auf den Systemen (`omd cleanup`) werden entfernt.
-- 🔬 **Labortest** – Neue Stände werden nach dem Sync automatisch auf Labor-Systemen eingespielt und geprüft
-  (Dienste, Version, Weboberfläche); das Ergebnis steuert die automatische Freigabe.
+- 🔬 **Labortest** – Neue Stände werden nach dem Sync automatisch auf Labor-Systemen eingespielt und technisch
+  geprüft (Dienste, Version, Weboberfläche, Rollback bei Fehler). Die Version bleibt im Labor installiert – für die
+  eigene Prüfung vor der Freigabe.
 - 🧪 **Labormodus** – setzt Testsysteme auf ältere Checkmk- und OS-Stände zurück, um den kompletten Ablauf zu üben.
 - 🐍 **Ohne Abhängigkeiten** – Python 3, nur Standardbibliothek. Menü mit Einrichtungsassistent, alles auch als CLI-Befehl.
 
@@ -126,7 +127,9 @@ Ohne Lauf kein Tunnel, ohne Tunnel keine Pakete: Updates kommen nur aus dem gest
 | signiert mit | Test-Schlüssel | Freigabe-Schlüssel – nur dem vertrauen die Kunden |
 
 - **Labortest:** Direkt nach dem Repo-Sync spielt der Update-Server das Neue auf den Labor-VMs ein – genau wie im
-  Wartungsfenster, vorher auf den Stand der Kunden zurückgesetzt – und prüft danach Dienste, Version und Weboberfläche.
+  Wartungsfenster, ab dem im Labor installierten Stand – und prüft danach technisch Dienste, Version und
+  Weboberfläche. Schlägt das fehl, geht das Labor zurück auf den vorherigen Stand; sonst bleibt die neue Version
+  installiert, damit du selbst prüfen kannst. Zurücksetzen von Hand: Menü `f → r`.
 - **Freigabe:** von Hand (Menü `f`, Weboberfläche, `updatemanager-checkmk release …`) oder automatisch nach Regeln,
   z. B. „Betriebssysteme nach bestandenem Labortest + 1 Tag Wartezeit, Checkmk nur von Hand“. Freigegeben wird genau
   die getestete Datei (SHA256), mit signiertem Protokoll. Danach verschwindet sie aus Repo 1.
