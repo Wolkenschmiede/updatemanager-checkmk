@@ -83,14 +83,23 @@ updatemanager-checkmk macht daraus einen automatischen, nachvollziehbaren Ablauf
   <img src="docs/img/architektur.svg" alt="Architektur: Update-Server im NOC mit Repo 1 und Repo 2, Labor-VM für den Labortest, Satelliten beim Kunden über SSH-Reverse-Tunnel" width="100%">
 </p>
 
-Der **Update-Server** (eine Linux-VM im NOC) vereint Repository und Steuerung. Er baut jede Verbindung selbst auf –
+Der **Update-Server** (eine Linux-VM im NOC) vereint Repositories und Steuerung. Er baut jede Verbindung selbst auf –
 die Kunden-VMs verbinden sich nie ins NOC. Pakete laufen ausschließlich durch den Tunnel in dieser SSH-Verbindung.
 Ohne Lauf kein Tunnel, ohne Tunnel keine Pakete: Updates kommen nur aus dem gesteuerten Ablauf.
 
-### Ein Wartungsfenster
+- **Repo 1 (Test)** – hier landet alles Neue aus dem täglichen Repo-Sync, nur mit gültiger Herstellersignatur.
+- **Labor-VM** – eine eigene VM im NOC, aufgebaut wie ein Kunde. Sie bekommt Repo 1 und Repo 2 über den Tunnel;
+  der Update-Server spielt Neues per SSH ein und prüft es technisch (Labortest). Die getestete Version bleibt dort
+  installiert, damit du selbst prüfen kannst. Die Labor-VM gibt nichts an den Update-Server zurück.
+- **Repo 2 (Freigabe)** – bei der Freigabe übernimmt der Update-Server seine geprüfte Originaldatei hierher
+  (gleiche SHA256 wie im Labortest). Nur diesem Repo und seinem Schlüssel vertrauen Kunden und Master.
+- **Kunden und Master** holen im Wartungsfenster über den Tunnel ausschließlich aus Repo 2 – erst alle Remote Sites
+  gleichzeitig, zuletzt der Master.
+
+### Vom Release zum Kunden
 
 <p align="center">
-  <img src="docs/img/ablauf-kurz.svg" alt="Ablauf: Repo-Sync, Vorprüfung, OS-Update, Checkmk Remote Sites, Master, Aufräumen" width="100%">
+  <img src="docs/img/ablauf-kurz.svg" alt="Ablauf: Repo-Sync, Repo 1, Labortest, Freigabe, Repo 2, dann im Wartungsfenster Vorprüfung, OS-Update, Remote Sites, Master, Aufräumen" width="100%">
 </p>
 
 <details>
@@ -105,7 +114,8 @@ Ohne Lauf kein Tunnel, ohne Tunnel keine Pakete: Updates kommen nur aus dem gest
 
 | Situation | Aktion |
 |---|---|
-| Site auf Zielversion | nichts |
+| Site auf Zielversion (neueste Version in Repo 2) | nichts |
+| neue Version nur in Repo 1, noch nicht freigegeben | nichts – erst nach der Freigabe |
 | Site älter, gleiche Major-Version | Remote Site aktualisieren |
 | alle Remote Sites erfolgreich, Master älter | Master aktualisieren |
 | mindestens eine Remote Site nicht erfolgreich | Master bleibt, Bericht |
