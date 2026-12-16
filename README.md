@@ -144,7 +144,8 @@ Ohne Lauf kein Tunnel, ohne Tunnel keine Pakete: Updates kommen nur aus dem gest
 - **Labortest:** Direkt nach dem Repo-Sync spielt der Update-Server das Neue auf den Labor-VMs ein – genau wie im
   Wartungsfenster, ab dem im Labor installierten Stand – und prüft danach technisch Dienste, Version und
   Weboberfläche. Schlägt das fehl, geht das Labor zurück auf den vorherigen Stand; sonst bleibt die neue Version
-  installiert, damit du selbst prüfen kannst. Zurücksetzen von Hand: Menü `f → r`.
+  installiert, damit du selbst prüfen kannst – bis eine neuere Version kommt. Zurücksetzen von Hand (Checkmk-Site
+  oder OS-Stand, fehlende Versionen werden dafür in Repo 1 bereitgestellt): Menü `f → r`.
 - **Freigabe:** von Hand (Menü `f`, Weboberfläche, `updatemanager-checkmk release …`) oder automatisch nach Regeln,
   z. B. „Betriebssysteme nach bestandenem Labortest + 1 Tag Wartezeit, Checkmk nur von Hand“. Freigegeben wird genau
   die getestete Datei (SHA256), mit signiertem Protokoll. Danach verschwindet sie aus Repo 1.

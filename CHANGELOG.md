@@ -2,6 +2,16 @@
 
 ## 0.6.1
 
+- **Labor zurücksetzen (f → r)** fragt jetzt, was zurückgesetzt wird:
+  - **Checkmk-Site** wie bisher – liegt die gewünschte Version in keinem Repo mehr, wird sie beim Hersteller geladen
+    (Signatur geprüft) und für den Rollback in Repo 1 bereitgestellt (vorher: „liegt in keinem Repo mehr –
+    Zurücksetzen nicht möglich“).
+  - **Betriebssystem** auf den Produktivstand oder einen älteren Stand derselben Major-Version – alle Pakete auf
+    dessen Version, auch Downgrades (`lab-reset-os`). Ältere Major-Version nur per Snapshot der VM.
+  - **nur bereitstellen:** Checkmk-Version für einen späteren Rollback nach Repo 1 laden (`provide checkmk VERSION`).
+    Bereitgestellte Versionen sind kein Release-Kandidat und bleiben mindestens 7 Tage, solange installiert immer.
+- **Was im Labor installiert ist, bleibt:** Der automatische Labortest testet nur Versionen, die neuer sind als im
+  Labor installiert. Zurück geht es nur von Hand oder durch den Rollback eines fehlgeschlagenen Labortests.
 - OS-Upgrade: Der automatische Labortest läuft, sobald es die **Checkmk-Version des Labors** für das neue OS gibt.
   Fehlt eine Version nur für Kunden oder den Master (z. B. 2.5.0 für Ubuntu 26.04), steht das als Hinweis beim
   Upgrade-Weg – deren eigenes Upgrade bleibt gesperrt, bis sie auf einer Version sind, die es für beide gibt.

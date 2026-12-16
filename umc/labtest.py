@@ -31,7 +31,7 @@ import re
 
 from .common import load_state, now, stamp, vbase, vparse
 from .config import release_policy
-from .keys import TEST
+from .keys import PROD, TEST
 from .release import (STATUS, Releases, _branch, age_days, baseline, cmk_key, data, production_versions,
                       register_os)
 
@@ -258,10 +258,110 @@ class LabTest:
             else:
                 tv = target
             self.log.step(f"Labor {t['name']}: Checkmk {cur} -> {tv} (von Hand)")
+            prof = self.cfg["os_profiles"].get(info.get("profile"))
+            if prof and vparse(tv) and vparse(tv) < vparse(cur) and tv not in self.repo.available_versions(prof, TEST):
+                self.log.info(f"{t['name']}: Checkmk {tv} liegt in keinem Repo – wird beim Hersteller geladen "
+                              "(Signatur geprüft) und für den Rollback in Repo 1 bereitgestellt")
+                if not self.rel.provide_checkmk(tv, [prof], comment=f"Labor zurücksetzen ({t['name']})"):
+                    self.log.err(f"  {t['name']}: Checkmk {tv} nicht ladbar – Zurücksetzen nicht möglich")
+                    ok = False
+                    continue
             st, msg = self.upd._safe(lambda t2, v: Lab(self.upd).checkmk_back(t2, v, fetch=False), t, tv)
             (self.log.ok if st is True else self.log.err if st is False else self.log.warn)(f"  {t['name']}: {msg}")
             ok = ok and st is True
         return ok
+
+    def reset_os(self, only=None, target="produktiv"):
+        """Betriebssystem der Labor-Systeme auf einen älteren Stand derselben Major-Version setzen.
+        target: "produktiv" (Stand in Repo 2) oder der Name eines Stands. apt: alle Pakete des Stands auf dessen
+        Version (auch Downgrades; der Stand liegt dafür kurz in Repo 1). dnf/zypper: nur der Produktivstand
+        (distro-sync bzw. dup aus Repo 2). Eine ältere Major-Version (z. B. zurück auf Ubuntu 24.04) geht nur über
+        einen Snapshot der VM. True/False/None."""
+        labs, down = self._labs()
+        if only:
+            unknown = [n for n in only if n not in {t["name"] for t in self.upd.labs()}]
+            if unknown:
+                self.log.err(f"Kein Labor-System: {', '.join(unknown)}")
+                return False
+            labs = [(t, i) for t, i in labs if t["name"] in only]
+            down = [n for n in down if n in only]
+        for n in down:
+            self.log.err(f"{n}: nicht erreichbar")
+        if not labs:
+            return None if not down else False
+        ok = True
+        for t, info in labs:
+            st, msg = self.upd._safe(lambda t2, i=info: self._reset_os_one(t2, i, target), t)
+            (self.log.ok if st is True else self.log.err if st is False else self.log.warn)(f"  {t['name']}: {msg}")
+            ok = ok and st is not False
+        return ok
+
+    def _reset_os_one(self, t, info, target):
+        from .common import record
+        name = t["name"]
+        p = self.cfg["os_profiles"].get(info.get("profile"))
+        if not p:
+            return False, f"Betriebssystem {info.get('label')} hat kein Profil"
+        prod = self.repo.current_snapshot(p, PROD)
+        snap = prod if target == "produktiv" else target
+        if not snap:
+            return False, f"{p['label']}: kein Stand in Repo 2 (Produktivstand)"
+        self.log.step(f"Labor {name}: Betriebssystem auf Stand {snap} ({p['label']})")
+        if p["family"] != "apt":
+            if snap != prod:
+                return None, "bei dnf/zypper nur zurück auf den Produktivstand (Repo 2) möglich"
+            names = [r["name"] for r in p.get("repos", []) if r.get("enabled", True)]
+            cmd = ("sudo dnf -y --refresh distro-sync " + " ".join(f"--repo=umc-{n}" for n in names)
+                   if p["family"] == "dnf" else
+                   "sudo zypper --non-interactive dup --allow-downgrade " + " ".join(f"--from umc-{n}" for n in names))
+            rc, _ = self.remote.run(t, cmd, tunnel=True, timeout=3600)
+            if rc:
+                return False, f"Zurücksetzen fehlgeschlagen (rc {rc})"
+            msg = f"Betriebssystem auf den Produktivstand {snap} gesetzt"
+        else:
+            if snap not in self.repo.snapshots(p, TEST):
+                return False, f"Stand {snap} gibt es nicht mehr (Aufbewahrung) – älteren Stand oder Produktivstand wählen"
+            want = self.repo.snapshot_packages(p, snap)
+            if not want:
+                return False, f"Paketliste von {snap} nicht lesbar"
+            rc, out = self.remote.out(t, "dpkg-query -W -f='${Package} ${Version}\\n'", timeout=120)
+            have = dict(ln.split(" ", 1) for ln in out.splitlines() if " " in ln) if rc == 0 else {}
+            if not have:
+                return False, "installierte Pakete nicht lesbar"
+            todo = sorted(f"{n}={v}" for n, v in want.items() if n in have and have[n] != v)
+            if not todo:
+                return True, f"steht schon auf Stand {snap}"
+            cur_test = self.repo.published_snapshot(p, TEST)
+            if cur_test is None:
+                return False, "Repo 1 gerade nicht lesbar (aptly belegt?) – später erneut versuchen"
+            switched = snap != cur_test
+            try:
+                if switched and not self.repo.publish_os(p, snap, TEST):
+                    return False, f"Stand {snap} nicht in Repo 1 veröffentlichbar"
+                self.log.info(f"{name}: {len(todo)} Pakete auf die Version von {snap} setzen (auch Downgrades)")
+                boot = self.upd._boot_id(t)
+                rc, _ = self.remote.run(t, "export DEBIAN_FRONTEND=noninteractive; sudo apt-get -q update && "
+                                           "sudo apt-get -q -y --allow-downgrades -o Dpkg::Options::=--force-confdef "
+                                           "-o Dpkg::Options::=--force-confold install " + " ".join(todo),
+                                        tunnel=True, timeout=3600)
+            finally:
+                if switched:                        # Repo 1 wieder wie vorher
+                    if cur_test:
+                        self.repo.publish_os(p, cur_test, TEST)
+                    else:
+                        self.repo.publish_empty(p, TEST)
+            if rc:
+                return False, f"Zurücksetzen fehlgeschlagen (apt rc {rc}) – Log prüfen"
+            msg = f"{len(todo)} Pakete auf Stand {snap} gesetzt"
+            if self.remote.out(t, "test -f /var/run/reboot-required")[0] == 0:
+                self.remote.run(t, "sudo reboot", quiet=True, timeout=30)
+                if not self.dry and not self.upd._wait_reboot(t, boot):
+                    return False, msg + "; nach dem Neustart nicht erreichbar"
+                msg += ", neu gestartet"
+        if not self.dry:
+            self.upd.detect(t, pending=True)
+        record(name, "lab", True, f"OS zurückgesetzt: {msg}")
+        return True, msg
 
     def _basis_backup(self, t, ver, ed):
         """Einmal je Produktivstand ein Backup im Labor behalten (zum Zurücksetzen, auch über Zweige)."""
@@ -480,11 +580,17 @@ class LabTest:
                     res.append(("os", pid, cur))
         if self.lt.get("checkmk", True) and self.rel.lab_checkmk_possible():
             ed = self.cfg["checkmk"]["edition"]
+            inv = load_state().get("inventory", {})
+            lab_v = [vbase((inv.get(t["name"]) or {}).get("checkmk") or "") for t in self.upd.labs() if t.get("site")]
+            lab_v = [v for v in lab_v if v]
             newest = {}
             for e in d["checkmk"].values():
                 if e["edition"] != ed or e.get("status") != "neu" or e.get("test") or not e.get("in_test", True):
                     continue
                 if e.get("major") and not self.lt.get("major", True):
+                    continue
+                # Was im Labor installiert ist, bleibt: automatisch nur testen, was neuer ist (älteres von Hand)
+                if lab_v and all(vparse(v) >= vparse(e["version"]) for v in lab_v):
                     continue
                 b = _branch(e["version"])
                 if b and (b not in newest or vparse(e["version"]) > vparse(newest[b])):
@@ -519,14 +625,17 @@ class LabTest:
 
 def overview(cfg):
     """Labor-Systeme mit letztem Stand (für Menü und Weboberfläche)."""
-    inv = load_state().get("inventory", {})
-    hosts = load_state().get("hosts", {})
+    st = load_state()
+    inv, hosts, snaps = st.get("inventory", {}), st.get("hosts", {}), st.get("repo_snapshots", {})
     res = []
     for t in cfg.get("lab_systems", []):
         i = inv.get(t["name"]) or {}
+        c = snaps.get(i.get("profile")) or {}
         res.append({"name": t["name"], "host": t["host"], "site": t.get("site", ""),
                     "enabled": t.get("enabled", True), "label": i.get("label", ""), "profile": i.get("profile", ""),
-                    "checkmk": vbase(i.get("checkmk") or ""), "last": hosts.get(t["name"], {})})
+                    "checkmk": vbase(i.get("checkmk") or ""), "last": hosts.get(t["name"], {}),
+                    "os_snapshots": list(reversed(c.get("snapshots") or []))[:15], "os_prod": c.get("current"),
+                    "family": (cfg["os_profiles"].get(i.get("profile")) or {}).get("family", "")})
     return res
 
 

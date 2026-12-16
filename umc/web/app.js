@@ -1143,7 +1143,7 @@ function labPanelFor(v) {
       h("p", { text: "Test-VMs wie beim Kunden. Bekommen Repo 2 und Repo 1 und werden nur beim Labortest aktualisiert – nie im Wartungsfenster. Die getestete Version bleibt installiert, damit du selbst prüfen kannst." })),
       h("div", { class: "actions" },
         h("button", { class: "btn sm", text: "Labor-System anlegen", onclick: () => editSystem(null, false, true) }),
-        labs.some(l => l.site && l.enabled) ? h("button", { class: "btn sm", text: "Labor zurücksetzen", onclick: () => labResetDialog(labs) }) : null,
+        labs.some(l => l.enabled) ? h("button", { class: "btn sm", text: "Labor zurücksetzen", onclick: () => labResetDialog(labs) }) : null,
         h("button", { class: "btn sm primary", text: "Labortest starten", onclick: () => startJob({ cmd: "labtest", stream: "offen" }, "Alles Neue aus Repo 1 jetzt auf den Labor-Systemen testen?") }))),
     labs.length ? h("div", { class: "tablewrap" }, h("table", { class: "t" },
       h("thead", {}, h("tr", {}, ["Name", "Adresse", "Site", "Betriebssystem", "Checkmk", ""].map(t => h("th", { text: t })))),
@@ -1232,7 +1232,17 @@ async function osUpgradeNow(rows) {
   if (go) startJob({ cmd: "os-upgrade", action: "run", only: boxes.filter(b => b.el.checked).map(b => b.n) });
 }
 async function labResetDialog(labs) {
+  const all = labs.filter(l => l.enabled);
   const sel = labs.filter(l => l.site && l.enabled);
+  const what = h("select", {}, h("option", { value: "checkmk", text: "Checkmk-Site (ältere Checkmk-Version)" }),
+    h("option", { value: "os", text: "Betriebssystem (älterer Stand derselben Major-Version)" }),
+    h("option", { value: "provide", text: "nur bereitstellen: Checkmk-Version für einen Rollback in Repo 1 laden" }));
+  const go = await dialog({ title: "Labor zurücksetzen", ok: "Weiter",
+    body: h("div", { class: "stack" }, h("p", { text: "Was im Labor installiert ist, bleibt dort, bis eine neuere Version kommt oder du es hier zurücksetzt (bzw. ein fehlgeschlagener Labortest es automatisch zurücknimmt)." }), field("Was zurücksetzen?", what)) });
+  if (!go) return;
+  if (what.value === "os") return labResetOsDialog(all);
+  if (what.value === "provide") return provideDialog();
+  if (!sel.length) { toast("Kein Labor-System mit Site.", "bad"); return; }
   const who = h("select", {}, sel.length > 1 ? h("option", { value: "", text: "alle Labor-Systeme" }) : null,
     sel.map(l => h("option", { value: l.name, text: `${l.name} – Site ${l.site}, Checkmk ${l.checkmk || "?"}` })));
   const target = h("select", {}, h("option", { value: "vorher", text: "Stand vor dem letzten Labortest (nächstältere Version mit Backup)" }),
@@ -1242,11 +1252,42 @@ async function labResetDialog(labs) {
   target.onchange = () => { verRow.hidden = target.value !== "version"; };
   const ok = await dialog({ title: "Labor zurücksetzen", ok: "Zurücksetzen", danger: true,
     body: h("div", { class: "stack" },
-      h("p", { text: "Setzt die Labor-Site auf eine ältere Checkmk-Version – aus einem Backup im Labor. Der aktuelle Stand wird vorher gesichert. Der nächste Labortest installiert die neue Version wieder darüber." }),
+      h("p", { text: "Setzt die Labor-Site auf eine ältere Checkmk-Version – aus einem Backup im Labor. Der aktuelle Stand wird vorher gesichert. Liegt die Version in keinem Repo mehr, wird sie beim Hersteller geladen (Signatur geprüft) und für den Rollback in Repo 1 bereitgestellt." }),
       field("Labor-System", who), field("Zurück auf", target), verRow),
     onOk: () => { if (target.value === "version" && !/^\d+\.\d+\.\d+(p\d+)?$/.test(ver.value.trim())) throw new Error("Version im Format 2.5.0p24 angeben."); } });
   if (!ok) return;
   startJob({ cmd: "lab-reset", target: target.value === "version" ? ver.value.trim() : target.value, only: who.value ? [who.value] : [] });
+}
+async function labResetOsDialog(labs) {
+  const ok_ = labs.filter(l => l.profile);
+  if (!ok_.length) { toast("Kein erfasstes Labor-System.", "bad"); return; }
+  const who = h("select", {}, ok_.map(l => h("option", { value: l.name, text: `${l.name} – ${l.label || l.profile}` })));
+  const target = h("select", {});
+  const fill = () => {
+    const l = ok_.find(x => x.name === who.value);
+    const opts = [h("option", { value: "produktiv", text: `Produktivstand (Repo 2)${l.os_prod ? ": " + snapLabel(l.os_prod) : ""}` })];
+    if (l.family === "apt") for (const s of l.os_snapshots || []) if (s !== l.os_prod) opts.push(h("option", { value: s, text: `Stand ${snapLabel(s)}` }));
+    target.replaceChildren(...opts);
+  };
+  who.onchange = fill; fill();
+  const ok = await dialog({ title: "Labor: Betriebssystem zurücksetzen", ok: "Zurücksetzen", danger: true,
+    body: h("div", { class: "stack" },
+      h("p", { text: "Setzt alle Pakete des Labor-Systems auf die Version des gewählten Stands – auch Downgrades. Der nächste OS-Labortest bringt es wieder nach vorn. Zurück auf eine ältere Major-Version (z. B. Ubuntu 26.04 → 24.04) geht nur über einen Snapshot der VM. Vorher am besten einen Snapshot anlegen." }),
+      field("Labor-System", who), field("Zurück auf", target)) });
+  if (ok) startJob({ cmd: "lab-reset-os", target: target.value, only: [who.value] });
+}
+function snapLabel(s) {
+  const m = /(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(s || "");
+  return m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]}` : s;
+}
+async function provideDialog() {
+  const ver = h("input", { placeholder: "z. B. 2.5.0p1", class: "mono" });
+  const ok = await dialog({ title: "Checkmk-Version bereitstellen", ok: "Laden",
+    body: h("div", { class: "stack" },
+      h("p", { text: "Lädt die Version beim Hersteller (Signatur geprüft) nach Repo 1 – nur für Rollbacks im Labor, kein Release-Kandidat: kein automatischer Labortest, keine Freigabe-Erinnerung. Sie bleibt mindestens 7 Tage, solange sie installiert ist immer." }),
+      field("Version", ver)),
+    onOk: () => { if (!/^\d+\.\d+\.\d+(p\d+)?$/.test(ver.value.trim())) throw new Error("Version im Format 2.5.0p1 angeben."); } });
+  if (ok) startJob({ cmd: "provide", version: ver.value.trim() });
 }
 function exportPanelFor(v) {
   return h("div", { class: "panel" },

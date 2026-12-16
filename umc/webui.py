@@ -157,6 +157,8 @@ JOB_TYPES = {
     "notify-test": ("Teams-Testnachricht", [], set(), False),
     "lab-rollback": ("Labor: Testsysteme zurücksetzen", [], {"only", "checkmk", "os", "clear_repo", "dry_run"}, True),
     "lab-reset": ("Labor zurücksetzen", [], {"only", "dry_run"}, True),
+    "lab-reset-os": ("Labor: Betriebssystem zurücksetzen", [], {"only", "dry_run"}, True),
+    "provide": ("Für Rollback bereitstellen", [], {"dry_run"}, True),
     # Freigaben, Labortest, Export/Import – Argumente baut _release_args
     "release": ("Freigeben", [], {"dry_run"}, True),
     "revoke": ("Freigabe zurückziehen", [], {"dry_run"}, True),
@@ -378,6 +380,26 @@ class Jobs:
                 raise ValueError("Nur Labor-Systeme können zurückgesetzt werden")
             args.insert(1, tv)
             title += {"vorher": " – Stand vor dem letzten Labortest", "produktiv": " – Produktivstand"}.get(tv, f" – Checkmk {tv}")
+        if cmd == "lab-reset-os":
+            tv = str(body.get("target") or "produktiv").strip()
+            if tv != "produktiv" and not _V_TOKEN.match(tv):
+                raise ValueError("Ziel: produktiv oder ein Stand")
+            labs = {t["name"] for t in cfg.get("lab_systems", [])}
+            if not only or any(x not in labs for x in only):
+                raise ValueError("Bitte ein Labor-System wählen")
+            args.insert(1, tv)
+            title += " – Produktivstand" if tv == "produktiv" else f" – Stand {tv}"
+        if cmd == "provide":
+            v = str(body.get("version") or "").strip()
+            if not _V_VERSION.match(v):
+                raise ValueError("Version im Format 2.5.0p1 angeben")
+            args += ["checkmk", v]
+            pid = str(body.get("profile_id") or "").strip()
+            if pid:
+                if pid not in cfg["os_profiles"]:
+                    raise ValueError("Unbekanntes Betriebssystem-Profil")
+                args += ["--profile", pid]
+            title += f" Checkmk {v}"
         if cmd == "lab-rollback":
             from .lab import enabled
             if not enabled(cfg):
