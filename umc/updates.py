@@ -345,6 +345,12 @@ class Updater:
                     prim = False
         return fprs
 
+    def refresh_all(self, only=None):
+        """Aktualisieren: Vorprüfung aller Systeme (Verbindung, sudo, Uhrzeit, Tunnel) und danach Stand neu erfassen
+        (OS, offene Updates, Checkmk). Fehler, die nur an der Vorprüfung lagen, verschwinden danach aus der Übersicht."""
+        ok = self.check_all(only)
+        return self.inventory_all(only, pending=True) and ok
+
     def check_all(self, only=None):
         results = {}
 

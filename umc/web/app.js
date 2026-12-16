@@ -432,9 +432,9 @@ async function pageDashboard() {
     const s = ov.summary;
     const head = h("div", { class: "page-head" },
       h("div", {}, h("h1", { text: "Übersicht" }),
-        h("p", { text: s.systems ? `Master und ${ov.customers.length} Kunden. Stand aus der letzten Erfassung; »Jetzt erfassen« holt den aktuellen Zustand per SSH.` : "Noch keine Systeme angelegt." })),
+        h("p", { text: s.systems ? `Master und ${ov.customers.length} Kunden. Stand aus der letzten Erfassung; »Aktualisieren« prüft alle Systeme per SSH und holt den aktuellen Zustand.` : "Noch keine Systeme angelegt." })),
       h("div", { class: "actions" },
-        h("button", { class: "btn", onclick: () => startJob({ cmd: "inventory" }) }, icon("i-refresh"), "Jetzt erfassen"),
+        h("button", { class: "btn", onclick: () => startJob({ cmd: "refresh" }) }, icon("i-refresh"), "Aktualisieren"),
         h("button", { class: "btn primary", onclick: () => startJob({ cmd: "maintenance", force: true },
           "Wartungslauf jetzt starten? OS- und Checkmk-Updates werden auf allen Systemen eingespielt (Remote Sites zuerst, Master zuletzt).") }, icon("i-play"), "Wartungslauf jetzt")));
     const strip = h("div", { class: "status-strip" },

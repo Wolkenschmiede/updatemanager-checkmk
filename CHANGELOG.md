@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.5.4
+
+- **Hauptmenü a) Aktualisieren** (Weboberfläche: Übersicht → Aktualisieren, Befehl `refresh`): prüft alle Systeme
+  per SSH (Vorprüfung: Verbindung, sudo, Uhrzeit, Tunnel) und liest den Stand neu ein.
+- **„Wartet auf dich“ räumt sich selbst auf:** Ist ein Lauf nur an der Vorprüfung gescheitert (z. B. weil die
+  Uhrzeit nicht stimmte), verschwindet „letzter Lauf mit Fehler“, sobald eine spätere Vorprüfung dieses Systems
+  erfolgreich war. Echte Update-Fehler bleiben bis zum nächsten erfolgreichen Lauf derselben Art stehen.
+
 ## 0.5.3
 
 Labortest so, wie man im Labor arbeitet: erst technisch prüfen, dann selbst prüfen, dann freigeben.

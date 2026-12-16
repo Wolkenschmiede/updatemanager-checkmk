@@ -133,7 +133,7 @@ _V_VERSION = re.compile(r"^\d+\.\d+\.\d+(?:p\d+)?$")
 _V_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 
 # Zeitlimit je Lauf (Minuten); danach wird der Lauf beendet
-JOB_TIMEOUT = {"check": 30, "inventory": 30, "notify-test": 5, "repo-sync": 720, "update-os": 720,
+JOB_TIMEOUT = {"check": 30, "inventory": 30, "refresh": 45, "notify-test": 5, "repo-sync": 720, "update-os": 720,
                "update-checkmk": 720, "maintenance": 720, "edition-switch": 720, "labtest": 600,
                "repo-export": 600, "repo-import": 600, "checkmk-import": 60}
 JOB_TIMEOUT_DEFAULT = 180
@@ -142,6 +142,7 @@ JOB_TIMEOUT_DEFAULT = 180
 JOB_TYPES = {
     "check": ("Vorprüfung", [], {"only"}, False),
     "inventory": ("Systeme erfassen", [], {"only"}, False),
+    "refresh": ("Aktualisieren (Vorprüfung + Erfassen)", [], {"only"}, False),
     "repo-sync": ("Repo aktualisieren", [], set(), True),
     "update-os": ("OS-Update", [], {"only", "no_master", "dry_run"}, True),
     "update-checkmk": ("Checkmk-Update", [], {"only", "no_master", "dry_run"}, True),
