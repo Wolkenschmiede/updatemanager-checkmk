@@ -1,17 +1,22 @@
-"""Labortest: neue Checkmk-Versionen und OS-Stände aus dem Test-Repo auf den Labor-Systemen prüfen.
+"""Labortest: neue Checkmk-Versionen und OS-Stände aus dem Test-Repo auf den Labor-Systemen technisch prüfen.
 
 Labor-Systeme sind VMs wie die Kunden (Menü 2 -> l). Sie bekommen alles aus dem Test-Repo und werden nie im
-Wartungsfenster aktualisiert, sondern nur hier.
+Wartungsfenster aktualisiert, sondern nur hier. Was getestet wurde, bleibt im Labor installiert – für die eigene
+Prüfung (Browser, SSH). Die nächste neue Version wird darüber installiert.
 
 Checkmk-Version V
   1. Labor-Systeme mit Site, für deren Betriebssystem V in Repo 1 liegt
-  2. Ausgangsstand herstellen = Produktivstand (neueste freigegebene Version des Zweigs bzw. Version des
-     Masters): neuere Labor-Site zurücksetzen (Backup -> omd restore), ältere erst auf den Produktivstand
-     bringen. Vom Produktivstand bleibt ein Basis-Backup im Labor (~/updatemanager-backups/basis/).
+  2. Ausgangsstand (Einstellung labtest.start):
+     "labor" (Standard): der im Labor installierte Stand. Nur wenn das Labor schon auf V oder neuer steht, wird es
+       vorher zurückgesetzt (Produktivstand, sonst ältere Version mit Backup). Steht es unter dem Produktivstand
+       (neues Labor-System), wird es erst auf den Produktivstand gebracht.
+     "produktiv": immer vom Produktivstand (neueste freigegebene Version des Zweigs bzw. Version des Masters) aus.
+     Vom Produktivstand bleibt ein Basis-Backup im Labor (~/updatemanager-backups/basis/).
   3. Update genau wie im Wartungsfenster (Backup, Paket aus dem Test-Repo mit Signaturprüfung, omd update,
      Rollback bei Fehler)
-  4. Zusatzprüfungen: alle Dienste der Site laufen, Version stimmt, Weboberfläche antwortet,
-     optional REST-API der Labor-Site
+  4. Technische Prüfung: alle Dienste der Site laufen, Version stimmt, Weboberfläche antwortet,
+     optional REST-API der Labor-Site. Schlägt sie fehl, geht die Site zurück auf den Stand vor dem Update
+     (labtest.rollback).
 OS-Stand S
   1. Labor-Systeme mit diesem Betriebssystem
   2. S in Repo 1 veröffentlichen, falls es nicht der aktuelle Stand ist (danach zurück)
@@ -19,6 +24,7 @@ OS-Stand S
      Weboberfläche antwortet
 Ergebnis: release.set_test -> 'test_ok' / 'test_fehler'; konnte nicht getestet werden (Labor nicht erreichbar,
 Rücksetzen unmöglich), bleibt der Status unverändert ('test_abgebrochen' in der Historie).
+Von Hand: reset() setzt die Labor-Site auf eine ältere Version (z. B. nach eigenen Tests).
 """
 import datetime as _dt
 import re
@@ -56,6 +62,8 @@ def next_step(cfg, stream, entry, has_lab=True):
     mode = effective_mode(cfg, stream, entry, has_lab)
     wait = int(pol.get("wait_days", 0) or 0)
     if mode == "manuell":
+        if st == "test_ok":
+            return "Bereit für deine Prüfung im Labor und die Freigabe (von Hand)."
         return "Wartet auf deine Freigabe (von Hand)."
     if mode == "nach_test" and st != "test_ok":
         return "Wird nach bestandenem Labortest automatisch freigegeben" + (f" (+ {wait} Tag(e) Wartezeit)." if wait else ".")
@@ -108,10 +116,11 @@ class LabTest:
                                   comment="Labortest wurde unterbrochen (kein Ergebnis)")
 
     # ============================================================ Checkmk
-    def checkmk(self, ver, edition=None, reset=None, notify=True):
-        """Checkmk-Version im Labor testen. True = bestanden, False = fehlgeschlagen, None = nicht getestet."""
+    def checkmk(self, ver, edition=None, start=None, notify=True):
+        """Checkmk-Version im Labor testen. True = bestanden, False = fehlgeschlagen, None = nicht getestet.
+        start: "labor" (ab dem installierten Stand) oder "produktiv" (vorher auf den Produktivstand)."""
         ed = edition or self.cfg["checkmk"]["edition"]
-        reset = self.lt.get("reset", True) if reset is None else reset
+        start = start or self.lt.get("start", "labor")
         key = cmk_key(ed, ver)
         e = data()["checkmk"].get(key)
         title = f"Checkmk {ver}"
@@ -133,15 +142,17 @@ class LabTest:
         names = ", ".join(t["name"] for t, _ in fit)
         self.rel.set_test("checkmk", key, False, running=True, comment=f"Labortest auf {names}")
         base = baseline(self.cfg, ed, ver)
-        self.log.info(f"  Produktivstand (Ausgangsstand): {base or 'unbekannt – Test ab dem Stand des Labors'}")
+        self.log.info(f"  Produktivstand: {base or 'unbekannt'} · Ausgangsstand: "
+                      + ("Produktivstand" if start == "produktiv" else "der im Labor installierte Stand"))
         rows = []
         for t, info in fit:
-            st, msg = self.upd._safe(self._checkmk_one, t, info, ed, ver, base, reset)
+            st, msg = self.upd._safe(self._checkmk_one, t, info, ed, ver, base, start)
             rows.append({"name": t["name"], "ok": st, "msg": msg})
             (self.log.ok if st is True else self.log.err if st is False else self.log.warn)(f"  {t['name']}: {msg}")
         return self._finish("checkmk", key, title, rows, down, notify)
 
-    def _checkmk_one(self, t, info, ed, ver, base, reset):
+    def _checkmk_one(self, t, info, ed, ver, base, start):
+        from .lab import Lab
         name = t["name"]
         cur = vbase(info.get("checkmk") or "")
         if not cur:
@@ -151,16 +162,21 @@ class LabTest:
         prof = self.cfg["os_profiles"].get(info.get("profile"))
         steps = []
         # ---- 1. Ausgangsstand herstellen
-        if base and vparse(cur) > vparse(base) and (reset or vparse(cur) >= vparse(ver)):
-            if not reset:
-                return None, f"Labor steht auf {cur} – Rücksetzen ist ausgeschaltet, kein Update auf {ver} zu testen"
-            self.log.step(f"Labor {name}: auf Produktivstand {base} zurücksetzen")
-            from .lab import Lab
-            r = Lab(self.upd).checkmk_back(t, base)
+        back, why = None, ""
+        if start == "produktiv" and base and vparse(cur) > vparse(base):
+            back, why = base, "Produktivstand"
+        elif vparse(cur) >= vparse(ver):
+            back, why = self._older_start(t, ver, base), f"Labor stand schon auf {cur}"
+            if not back:
+                return None, (f"Labor steht schon auf {cur} – kein älterer Stand zum Zurücksetzen bekannt "
+                              f"(kein Produktivstand, kein Backup)")
+        if back:
+            self.log.step(f"Labor {name}: auf {back} zurücksetzen ({why})")
+            r = Lab(self.upd).checkmk_back(t, back, fetch=False)
             if r[0] is not True:
-                return None, f"Rücksetzen auf {base} nicht möglich: {r[1]}"
-            cur = base
-            steps.append(f"auf {base} zurückgesetzt")
+                return None, f"Rücksetzen auf {back} nicht möglich: {r[1]}"
+            cur = back
+            steps.append(f"auf {back} zurückgesetzt ({why})")
         elif base and vparse(cur) < vparse(base) and prof and base in self.repo.available_versions(prof, TEST):
             self.log.step(f"Labor {name}: erst auf den Produktivstand {base} bringen")
             r = self.upd.checkmk_update_site(t, base, allow_major=True)
@@ -168,20 +184,84 @@ class LabTest:
                 return None, f"Ausgangsstand {base} nicht herstellbar: {r[1]}"
             cur = base
             steps.append(f"auf Produktivstand {base} gebracht")
-        if vparse(cur) >= vparse(ver):
-            return None, (f"Labor steht schon auf {cur} – kein Update auf {ver} zu testen "
-                          f"(kein Produktivstand zum Zurücksetzen bekannt)")
         if base and cur == base:
             self._basis_backup(t, cur, ed)
         # ---- 2. Update wie im Wartungsfenster
         self.log.step(f"Labortest {name}: Checkmk {cur} -> {ver}")
         st, msg = self.upd.checkmk_update_site(t, ver, allow_major=True)
         if st is not True:
-            return False, "; ".join(steps + [f"Update {cur} -> {ver} fehlgeschlagen: {msg}"])
+            return False, "; ".join(steps + [f"Update {cur} -> {ver} fehlgeschlagen: {msg} "
+                                             f"(automatischer Rollback auf {cur})"])
         steps.append(f"Update {cur} -> {ver} OK")
-        # ---- 3. Zusatzpruefungen
+        # ---- 3. Technische Pruefung
         ok, checks = self._site_checks(t, ver)
-        return (True if ok else False), "; ".join(steps + checks)
+        steps += checks
+        if ok:
+            return True, "; ".join(steps)
+        if self.lt.get("rollback", True) and not self.dry:
+            self.log.step(f"Labor {name}: technische Prüfung fehlgeschlagen – zurück auf {cur}")
+            r = Lab(self.upd).checkmk_back(t, cur, fetch=False)
+            steps.append(f"zurück auf {cur}" if r[0] is True else f"Zurücksetzen auf {cur} fehlgeschlagen: {r[1]} "
+                         "– Site bitte von Hand prüfen")
+        return False, "; ".join(steps)
+
+    def _older_start(self, t, ver, base):
+        """Ausgangsstand, wenn das Labor schon auf 'ver' oder neuer steht: Produktivstand, sonst die neueste ältere
+        Version, von der im Labor ein Backup liegt."""
+        if base:
+            return base
+        from .lab import Lab
+        older = sorted((v for v in Lab(self.upd).backups(t) if vparse(v) and vparse(v) < vparse(ver)), key=vparse)
+        return older[-1] if older else None
+
+    # ============================================================ Labor von Hand zuruecksetzen
+    def reset(self, only=None, target="vorher"):
+        """Labor-Site(s) auf eine ältere Checkmk-Version setzen. target: "vorher" (nächstältere Version mit Backup
+        im Labor, z. B. der Stand vor dem letzten Labortest), "produktiv" oder eine Version. True/False/None."""
+        from .lab import Lab
+        ed = self.cfg["checkmk"]["edition"]
+        labs, down = self._labs(need_site=True)
+        if only:
+            unknown = [n for n in only if n not in {t["name"] for t in self.upd.labs()}]
+            if unknown:
+                self.log.err(f"Kein Labor-System: {', '.join(unknown)}")
+                return False
+            labs = [(t, i) for t, i in labs if t["name"] in only]
+            down = [n for n in down if n in only]
+        for n in down:
+            self.log.err(f"{n}: nicht erreichbar")
+        if not labs:
+            if not down:
+                self.log.warn("Kein Labor-System mit Site")
+            return None if not down else False
+        ok = True
+        for t, info in labs:
+            cur = vbase(info.get("checkmk") or "")
+            if not cur:
+                self.log.warn(f"{t['name']}: Site {t['site']} nicht gefunden")
+                ok = False
+                continue
+            if target == "vorher":
+                older = sorted((v for v in Lab(self.upd).backups(t) if vparse(v) and vparse(v) < vparse(cur)),
+                               key=vparse)
+                tv = older[-1] if older else None
+                if not tv:
+                    self.log.err(f"{t['name']}: kein Backup einer älteren Version als {cur} im Labor")
+                    ok = False
+                    continue
+            elif target == "produktiv":
+                tv = baseline(self.cfg, ed, cur)
+                if not tv:
+                    self.log.err(f"{t['name']}: kein Produktivstand älter als {cur} bekannt")
+                    ok = False
+                    continue
+            else:
+                tv = target
+            self.log.step(f"Labor {t['name']}: Checkmk {cur} -> {tv} (von Hand)")
+            st, msg = self.upd._safe(lambda t2, v: Lab(self.upd).checkmk_back(t2, v, fetch=False), t, tv)
+            (self.log.ok if st is True else self.log.err if st is False else self.log.warn)(f"  {t['name']}: {msg}")
+            ok = ok and st is True
+        return ok
 
     def _basis_backup(self, t, ver, ed):
         """Einmal je Produktivstand ein Backup im Labor behalten (zum Zurücksetzen, auch über Zweige)."""
@@ -363,10 +443,15 @@ class LabTest:
         has_lab = self.rel.lab_checkmk_possible() if stream == "checkmk" else self.rel.has_lab(stream)
         lines = [f"{'✅' if r['ok'] is True else '❌' if r['ok'] is False else '➖'} **{r['name']}**: {r['msg']}"
                  for r in rows]
+        if ok:
+            labs = ", ".join(r["name"] for r in rows if r["ok"] is True)
+            lines.append(f"Bleibt im Labor installiert ({labs}) – du kannst jetzt selbst prüfen "
+                         "(Labor-Site im Browser oder per SSH).")
         lines.append("Nächster Schritt: " + next_step(self.cfg, stream, e, has_lab))
         if self.log.path:
             lines.append(f"Log: {self.log.path}")
-        self._send(f"Labortest {'bestanden' if ok else 'FEHLGESCHLAGEN'}: {title}", "ok" if ok else "error", lines)
+        self._send(f"Labor: technische Prüfung {'bestanden' if ok else 'FEHLGESCHLAGEN'} – {title}",
+                   "ok" if ok else "error", lines)
 
     def _send(self, title, level, lines):
         from .notify import Notifier

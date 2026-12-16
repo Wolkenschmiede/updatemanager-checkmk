@@ -786,15 +786,52 @@ def labtest_dialog(ctx):
         if not n:
             return
         e = cands[int(n) - 1]
-        reset = ask_yes("Labor-Site vorher auf den Produktivstand zurücksetzen?", ctx.cfg["labtest"].get("reset", True))
-        _run_logged(ctx, "labortest", lambda lg, r, a, rp, u: LabTest(u).checkmk(e["version"], e["edition"], reset)
-                    is not False, f"Checkmk {e['version']} jetzt im Labor testen?")
+        prod = ask_yes("Labor-Site vorher auf den Produktivstand (Stand der Kunden) zurücksetzen? "
+                       "Nein = ab dem im Labor installierten Stand", ctx.cfg["labtest"].get("start") == "produktiv")
+        start = "produktiv" if prod else "labor"
+        _run_logged(ctx, "labortest", lambda lg, r, a, rp, u: LabTest(u).checkmk(e["version"], e["edition"], start)
+                    is not False, f"Checkmk {e['version']} jetzt im Labor testen? Die Version bleibt danach installiert.")
     else:
         p = _choose_profile(Ctx(ctx.cfg).tools()[3])
         if not p:
             return
         _run_logged(ctx, "labortest", lambda lg, r, a, rp, u: LabTest(u).os(p["id"]) is not False,
                     f"Aktuellen Stand von {p['id']} in Repo 1 jetzt im Labor testen (ggf. Neustart)?")
+
+
+def lab_reset_dialog(ctx):
+    """Labor-Site von Hand auf eine ältere Version setzen (z. B. wenn bei eigenen Tests etwas kaputtging)."""
+    from .labtest import LabTest
+    from .labtest import overview as lab_overview
+    labs = [r for r in lab_overview(ctx.cfg) if r["site"] and r["enabled"]]
+    if not labs:
+        print(yellow("  Kein Labor-System mit Site (Menü 2 → l)."))
+        pause()
+        return
+    header("Labor zurücksetzen")
+    print("  Setzt die Labor-Site auf eine ältere Checkmk-Version – aus einem Backup im Labor. Vorher wird der")
+    print("  aktuelle Stand gesichert. Der nächste Labortest installiert die neue Version wieder darüber.")
+    for r in labs:
+        print(f"    {r['name']:<16} Site {r['site']:<12} Checkmk {r['checkmk'] or '?'}")
+    only = None
+    if len(labs) > 1:
+        raw = ask(f"Labor-System (Enter = alle: {', '.join(r['name'] for r in labs)})", "", required=False)
+        only = [x.strip() for x in raw.split(",") if x.strip()] or None
+        if only and any(x not in {r["name"] for r in labs} for x in only):
+            print(red("  Unbekanntes Labor-System"))
+            pause()
+            return
+    target = ask_choice("Zurück auf", [("vorher", "den Stand vor dem letzten Labortest (nächstältere Version mit Backup)"),
+                                       ("produktiv", "den Produktivstand (neueste Version in Repo 2)"),
+                                       ("version", "eine bestimmte Version")], "vorher")
+    if target == "version":
+        target = ask("Version (z. B. 2.5.0p24)", "", required=False,
+                     validate=lambda x: None if not x or re.match(r"^\d+\.\d+\.\d+(?:p\d+)?$", x)
+                     else "Format 2.5.0p24")
+        if not target:
+            return
+    _run_logged(ctx, "labor", lambda lg, r, a, rp, u: LabTest(u).reset(only, target) is True,
+                "Labor-Site jetzt zurücksetzen?")
 
 
 def _edit_labtest(ctx):
@@ -804,8 +841,12 @@ def _edit_labtest(ctx):
     lt["major"] = ask_yes("  Auch neue Checkmk-Major-Versionen testen (Freigabe bleibt trotzdem manuell)?",
                           lt.get("major", True))
     lt["os"] = ask_yes("  OS-Stände testen?", lt.get("os", True))
-    lt["reset"] = ask_yes("Labor-Site vor dem Checkmk-Test auf den Produktivstand zurücksetzen (empfohlen)?",
-                          lt.get("reset", True))
+    print(dim("  Ausgangsstand: Standard ist der im Labor installierte Stand – die getestete Version bleibt installiert"))
+    print(dim("  und die nächste wird darüber installiert. Alternativ jedes Mal vom Stand der Kunden (Produktivstand)."))
+    lt["start"] = "produktiv" if ask_yes("Labor-Site vor jedem Checkmk-Test auf den Produktivstand zurücksetzen?",
+                                          lt.get("start") == "produktiv") else "labor"
+    lt["rollback"] = ask_yes("Technische Prüfung fehlgeschlagen: Labor-Site auf den Stand vor dem Update zurücksetzen?",
+                             lt.get("rollback", True))
     lt["web_check"] = ask_yes("Nach dem Update prüfen, ob die Weboberfläche der Site antwortet?",
                               lt.get("web_check", True))
     ctx.save()
@@ -1405,7 +1446,10 @@ RELEASE_HELP = [
     "Freigeben         – verschiebt eine Version bzw. einen Stand von Repo 1 nach Repo 2. Vorher werden",
     "                    Herstellersignatur und Prüfsumme (= getestete Datei) erneut geprüft.",
     "Labortest         – spielt das Neue auf den Labor-Systemen ein, genau wie im Wartungsfenster, und prüft",
-    "                    danach Dienste, Version und Weboberfläche. Läuft automatisch nach jedem Repo-Sync.",
+    "                    danach technisch Dienste, Version und Weboberfläche. Läuft automatisch nach jedem",
+    "                    Repo-Sync. Die neue Version bleibt im Labor installiert – für deine eigene Prüfung.",
+    "Labor zurücksetzen – Labor-Site auf eine ältere Version (z. B. vor dem letzten Test), falls bei deinen",
+    "                    Tests etwas kaputtgeht.",
     "Regeln            – bestimmen, was automatisch freigegeben wird (z. B. Betriebssysteme nach bestandenem",
     "                    Labortest + 1 Tag Wartezeit). Alles andere gibst du hier von Hand frei.",
     "Zurückziehen      – nimmt eine Freigabe zurück (Repo 2 wieder wie vorher). Installiertes bleibt installiert.",
@@ -1453,10 +1497,11 @@ def releases_menu(ctx):
             ("2", "Labortest starten", "Neues auf den Labor-Systemen testen"),
             ("3", "Testergebnis eintragen", "selbst getestet (ohne Labor-System)"),
             ("4", "Freigabe zurückziehen", "Repo 2 wieder wie vorher"),
+            ("r", "Labor zurücksetzen", "Labor-Site auf eine ältere Version, z. B. nach deinen Tests"),
             (None, ""),
             ("5", "Regeln", "was automatisch freigegeben wird"),
             ("6", "Aufbewahrung", "wie viele Stände je Repo bleiben"),
-            ("7", "Labortest-Einstellungen", "automatisch, zurücksetzen, Prüfungen"),
+            ("7", "Labortest-Einstellungen", "automatisch, Ausgangsstand, Rollback, Prüfungen"),
             ("8", "Ältere Stände und Verlauf", "alles, auch Ersetztes und Archiviertes"),
             ("x", "Export / Import", "Archiv mit signiertem Manifest"),
         ], info=lines, help=RELEASE_HELP)
@@ -1470,6 +1515,8 @@ def releases_menu(ctx):
             _test_result_dialog(ctx, lst["repo1"])
         elif k == "4":
             _revoke_dialog(ctx, lst["repo2"])
+        elif k == "r":
+            lab_reset_dialog(ctx)
         elif k == "5":
             _edit_release_rules(ctx)
         elif k == "6":

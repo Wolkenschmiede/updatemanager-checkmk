@@ -1,5 +1,6 @@
 """Kommandozeile: updatemanager-checkmk [Befehl] [Optionen]."""
 import os
+import re
 import sys
 
 from . import VERSION, config, setup
@@ -48,9 +49,11 @@ Befehle:
   repo-rollback ID STAND älteren Repo-Stand eines Betriebssystems veröffentlichen
   lab-systems            Labor-Systeme mit Betriebssystem und Checkmk-Version anzeigen (anlegen: Menü 2 -> l)
   labtest                alle offenen Stände im Labor testen (wie nach dem Repo-Sync)
-  labtest checkmk VERSION        bestimmte Checkmk-Version im Labor testen (--ohne-reset: Labor-Site nicht
-                                 vorher auf den Produktivstand zurücksetzen)
+  labtest checkmk VERSION        bestimmte Checkmk-Version im Labor testen – ab dem im Labor installierten
+                                 Stand (--produktiv: vorher auf den Produktivstand zurücksetzen)
   labtest os PROFIL [STAND]      OS-Stand im Labor testen (Standard: aktueller Stand in Repo 1)
+  lab-reset [vorher|produktiv|VERSION]  Labor-Site zurücksetzen (Standard: vorher = Stand vor dem letzten
+                                 Labortest; --only NAME für ein Labor-System)
   os-majors              Systeme, für die es eine neue OS-Major-Version gibt (kein automatisches Upgrade)
   lab on|off|status      Labormodus (nur Testumgebung): Systeme auf alten Stand zurücksetzen
   lab-versions           ältere Checkmk-Versionen des aktuellen Zweigs anzeigen
@@ -301,7 +304,8 @@ def _labtest(upd, args, flags):
     if len(args) == 1:
         return lt.run_open(notify=True)
     if len(args) >= 3 and args[1] == "checkmk":
-        r = lt.checkmk(args[2], reset=False if flags["--ohne-reset"] else None)
+        r = lt.checkmk(args[2], start="produktiv" if flags["--produktiv"] else
+                       "labor" if flags["--ohne-reset"] else None)
     elif len(args) >= 3 and args[1] == "os":
         r = lt.os(args[2], args[3] if len(args) > 3 else None)
     else:
@@ -310,6 +314,15 @@ def _labtest(upd, args, flags):
     upd.summary("Labortest", {t: (st, "bestanden" if st else "fehlgeschlagen" if st is False else "nicht getestet")
                               for t, st in lt.done})
     return r is not False and r is not None
+
+
+def _lab_reset(upd, args, only):
+    from .labtest import LabTest
+    target = args[1] if len(args) > 1 else "vorher"
+    if target not in ("vorher", "produktiv") and not re.match(r"^\d+\.\d+\.\d+(?:p\d+)?$", target):
+        print(red("Aufruf: updatemanager-checkmk lab-reset [vorher|produktiv|VERSION] [--only NAME]"))
+        return False
+    return LabTest(upd).reset(only, target) is True
 
 
 def print_todo(cfg):
@@ -424,7 +437,7 @@ def main(argv):
         print(f"updatemanager-checkmk {VERSION}")
         return 0
     flags = {f: f in args for f in ("--dry-run", "--force", "--no-master", "--os", "--clear-repo", "--ohne-test",
-                                     "--ohne-reset", "--nur-checkmk")}
+                                     "--ohne-reset", "--produktiv", "--nur-checkmk")}
     args = [a for a in args if a not in flags]
     only_raw = _opt(args, "--only")
     prof_opt = _opt(args, "--profile")
@@ -563,6 +576,7 @@ def main(argv):
                               and _rollback(rp, args[1], args[2])),
             "lab-rollback": ("labor", lambda u, r, a, rp, lg: _lab_rollback(cfg, u, only, cmk_opt, flags)),
             "labtest": ("labortest", lambda u, r, a, rp, lg: _labtest(u, args, flags)),
+            "lab-reset": ("labor", lambda u, r, a, rp, lg: _lab_reset(u, args, only)),
             "repo-export": ("export", lambda u, r, a, rp, lg: _export(rp, repo_raw or "freigabe", prof_opt,
                                                                        flags["--nur-checkmk"], fmt_opt)),
             "repo-import": ("import", lambda u, r, a, rp, lg: _need(args, 1, "repo-import DATEI")

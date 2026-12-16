@@ -33,12 +33,22 @@ class ReleaseArgsTest(unittest.TestCase):
         self.assertEqual(a, ["revoke", "os", "ubuntu-noble", "--kommentar", "Fehler"])
         _, a, _ = self.args(cmd="test-result", stream="checkmk", version="2.5.0p2", ok=False, comment="Agent kaputt")
         self.assertEqual(a[:4], ["test-result", "checkmk", "2.5.0p2", "fehler"])
-        _, a, _ = self.args(cmd="labtest", stream="checkmk", version="2.5.0p2", no_reset=True, dry_run=True)
-        self.assertEqual(a, ["labtest", "checkmk", "2.5.0p2", "--ohne-reset", "--dry-run"])
+        _, a, _ = self.args(cmd="labtest", stream="checkmk", version="2.5.0p2", from_production=True, dry_run=True)
+        self.assertEqual(a, ["labtest", "checkmk", "2.5.0p2", "--produktiv", "--dry-run"])
         _, a, _ = self.args(cmd="labtest", stream="offen")
         self.assertEqual(a, ["labtest"])
         _, a, _ = self.args(cmd="auto-release", stream="checkmk")
         self.assertEqual(a, ["auto-release"])
+
+    def test_lab_reset(self):
+        t, a, _ = self.args(cmd="lab-reset")
+        self.assertEqual(a, ["lab-reset", "vorher"])
+        self.assertIn("Stand vor dem letzten Labortest", t)
+        _, a, _ = self.args(cmd="lab-reset", target="2.5.0p24", only=["labor1"])
+        self.assertEqual(a, ["lab-reset", "2.5.0p24", "--only", "labor1"])
+        for body in ({"cmd": "lab-reset", "target": "2.5; reboot"}, {"cmd": "lab-reset", "only": ["kunde_a"]}):
+            with self.assertRaises(ValueError, msg=str(body)):
+                self.args(**body)
 
     def test_invalid_values_are_refused(self):
         for body in ({"cmd": "release", "stream": "checkmk", "version": "2.5; rm -rf /"},
@@ -130,7 +140,7 @@ class ViewTest(unittest.TestCase):
         self.assertEqual([e["version"] for e in v["checkmk"]], ["2.5.0p2", "2.5.0p1"])
         e = v["checkmk"][0]
         self.assertEqual(e["gets"], ["kunde_a", "zentrale"])
-        self.assertIn("Wartet auf deine Freigabe", e["next"])
+        self.assertIn("Freigabe (von Hand)", e["next"])
         self.assertEqual(v["os"][0]["entries"][0]["label"], "02.12.2026 05:00")
         self.assertTrue(v["os"][0]["lab"])
         self.assertEqual(v["labs"][0]["name"], "labor1")

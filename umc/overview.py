@@ -128,12 +128,13 @@ def todo(cfg):
 def _todo_entry(add, name, e, mode, has_lab):
     st = e.get("status")
     if st == "test_fehler":
-        add("bad", f"{name}: Labortest fehlgeschlagen", "Ursache im Log prüfen, dann erneut testen oder bewusst "
+        add("bad", f"{name}: technische Prüfung im Labor fehlgeschlagen", "Ursache im Log prüfen, dann erneut testen oder bewusst "
             "ohne Test freigeben", "f", "#/releases")
     elif st == "im_test":
         add("info", f"{name}: Labortest läuft", "", "f", "#/releases")
     elif mode == "manuell" and st == "test_ok":
-        add("warn", f"{name} freigeben", "Labortest bestanden – wartet auf deine Freigabe", "f", "#/releases")
+        add("warn", f"{name} prüfen und freigeben", "technische Prüfung im Labor bestanden – im Labor installiert, "
+            "bereit für deine Prüfung und Freigabe", "f", "#/releases")
     elif mode == "manuell":
         add("warn", f"{name} prüfen und freigeben",
             "neu in Repo 1" + ("" if has_lab else " – kein Labor-System für einen automatischen Test"),
@@ -162,6 +163,7 @@ def repo_listing(cfg, repo, current=None):
                     pub[kind].add((m[1], m[2]))
     r1, r2 = [], []
     has_cmk_lab = lab_checkmk(cfg)
+    labs = {t["name"] for t in cfg.get("lab_systems", [])}
     for e in sorted(d["checkmk"].values(), key=lambda x: (x["edition"] != ed, [-v for v in vparse(x["version"]) or (0,)])):
         k = (e["edition"], e["version"])
         in1, in2 = k in pub[TEST], k in pub[PROD]
@@ -173,8 +175,10 @@ def repo_listing(cfg, repo, current=None):
         base = {"kind": "checkmk", "name": name, "version": e["version"], "edition": e["edition"],
                 "major": bool(e.get("major")), "status": e.get("status"), "both": in1 and in2}
         if in1:
-            r1.append(dict(base, text=_status_sentence(e), note=next_step(cfg, "checkmk", e, has_cmk_lab)
-                           if e.get("status") in OPEN else ""))
+            in_lab = [u for u in users if u in labs]
+            r1.append(dict(base, text=_status_sentence(e) + (f" · im Labor installiert ({', '.join(in_lab)})"
+                                                             if in_lab else ""),
+                           note=next_step(cfg, "checkmk", e, has_cmk_lab) if e.get("status") in OPEN else ""))
         if in2:
             rel = e.get("release") or {}
             r2.append(dict(base, text=_released_text(rel),
@@ -235,9 +239,11 @@ def _status_sentence(e):
     st = e.get("status")
     t = e.get("test") or {}
     if st == "test_ok":
-        return f"Labortest bestanden {_when(t.get('time'))}"
+        return (f"technische Prüfung bestanden {_when(t.get('time'))}" if t.get("by") == "labortest"
+                else f"Test bestanden {_when(t.get('time'))}")
     if st == "test_fehler":
-        return f"Labortest FEHLGESCHLAGEN {_when(t.get('time'))}"
+        return (f"technische Prüfung FEHLGESCHLAGEN {_when(t.get('time'))}" if t.get("by") == "labortest"
+                else f"Test FEHLGESCHLAGEN {_when(t.get('time'))}")
     if st == "im_test":
         return "Labortest läuft"
     if st == "neu":

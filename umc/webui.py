@@ -155,6 +155,7 @@ JOB_TYPES = {
     "repo-rollback": ("Repo-Rollback", ["profile_id", "snapshot"], {"dry_run"}, True),
     "notify-test": ("Teams-Testnachricht", [], set(), False),
     "lab-rollback": ("Labor: Testsysteme zurücksetzen", [], {"only", "checkmk", "os", "clear_repo", "dry_run"}, True),
+    "lab-reset": ("Labor zurücksetzen", [], {"only", "dry_run"}, True),
     # Freigaben, Labortest, Export/Import – Argumente baut _release_args
     "release": ("Freigeben", [], {"dry_run"}, True),
     "revoke": ("Freigabe zurückziehen", [], {"dry_run"}, True),
@@ -247,8 +248,9 @@ def _release_args(cfg, body):
             v = version()
             args += ["checkmk", v]
             title += f" Checkmk {v}"
-            if body.get("no_reset"):
-                args.append("--ohne-reset")
+            if body.get("from_production"):
+                args.append("--produktiv")
+                title += " (ab Produktivstand)"
         elif stream == "os":
             pid = profile()
             args += ["os", pid] + ([snapshot()] if snapshot() else [])
@@ -363,6 +365,15 @@ class Jobs:
                 raise ValueError(f"Unbekannte Systeme: {', '.join(bad)}")
             args += ["--only", ",".join(only)]
             title += " – " + ", ".join(only)
+        if cmd == "lab-reset":
+            tv = str(body.get("target") or "vorher").strip()
+            if tv not in ("vorher", "produktiv") and not _V_VERSION.match(tv):
+                raise ValueError("Ziel: vorher, produktiv oder eine Version wie 2.5.0p24")
+            labs = {t["name"] for t in cfg.get("lab_systems", [])}
+            if any(x not in labs for x in only):
+                raise ValueError("Nur Labor-Systeme können zurückgesetzt werden")
+            args.insert(1, tv)
+            title += {"vorher": " – Stand vor dem letzten Labortest", "produktiv": " – Produktivstand"}.get(tv, f" – Checkmk {tv}")
         if cmd == "lab-rollback":
             from .lab import enabled
             if not enabled(cfg):
@@ -838,9 +849,13 @@ def apply_release_settings(cfg, data):
         if "max_age_days" in src:
             dst["max_age_days"] = num(src["max_age_days"], 0, 3650, "Höchstalter")
     lt = data.get("labtest") or {}
-    for k in ("auto", "checkmk", "os", "major", "reset", "web_check"):
+    for k in ("auto", "checkmk", "os", "major", "rollback", "web_check"):
         if k in lt:
             cfg["labtest"][k] = bool(lt[k])
+    if "start" in lt:
+        if lt["start"] not in ("labor", "produktiv"):
+            raise ValueError("Ausgangsstand: labor oder produktiv")
+        cfg["labtest"]["start"] = lt["start"]
     nt = data.get("notify") or {}
     for k in ("new_versions", "test_results", "os_major"):
         if k in nt:
