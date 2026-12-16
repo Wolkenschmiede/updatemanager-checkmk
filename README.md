@@ -80,7 +80,7 @@ updatemanager-checkmk macht daraus einen automatischen, nachvollziehbaren Ablauf
 ## So funktioniert’s
 
 <p align="center">
-  <img src="docs/img/architektur.svg" alt="Architektur: Update-Server im NOC, Satelliten beim Kunden über SSH-Reverse-Tunnel" width="100%">
+  <img src="docs/img/architektur.svg" alt="Architektur: Update-Server im NOC mit Repo 1 und Repo 2, Labor-VM für den Labortest, Satelliten beim Kunden über SSH-Reverse-Tunnel" width="100%">
 </p>
 
 Der **Update-Server** (eine Linux-VM im NOC) vereint Repository und Steuerung. Er baut jede Verbindung selbst auf –
