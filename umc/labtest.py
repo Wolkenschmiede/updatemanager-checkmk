@@ -24,7 +24,8 @@ OS-Stand S
      Weboberfläche antwortet
 Ergebnis: release.set_test -> 'test_ok' / 'test_fehler'; konnte nicht getestet werden (Labor nicht erreichbar,
 Rücksetzen unmöglich), bleibt der Status unverändert ('test_abgebrochen' in der Historie).
-Von Hand: reset() setzt die Labor-Site auf eine ältere Version (z. B. nach eigenen Tests).
+Von Hand: reset() setzt die Labor-Site auf eine ältere Version (z. B. nach eigenen Tests),
+reset_os() das Betriebssystem auf einen älteren Stand derselben Major-Version.
 """
 import datetime as _dt
 import re
