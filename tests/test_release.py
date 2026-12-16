@@ -348,6 +348,34 @@ class ChannelTest(unittest.TestCase):
         self.assertEqual(plan["patches"], {})
         self.assertTrue(any("nicht neuer als die Remote Sites" in b for b in plan["blocked"]))
 
+    def test_save_plan_replaces_stale_plan(self):
+        """Übersicht 'Checkmk-Update für N Site(s)': nach Sync/Aktualisieren aus Repo 2 neu berechnet, nicht vom letzten Lauf."""
+        from umc.overview import next_run_text
+        from umc.updates import Updater
+
+        class EmptyRepo:
+            def repo_versions(self, prof, kind):
+                return []
+
+            def available_versions(self, prof, kind):
+                return []
+
+            def all_versions(self, kind):
+                return []
+        cfg = cfg_for(HOME_DIR)
+        cfg["customers"] = [{"name": "kunde_a", "host": "10.0.0.30", "site": "kunde_a", "enabled": True}]
+        inv = {n: {"profile": "ubuntu-noble", "label": "Ubuntu 24.04", "checkmk": "2.5.0", "edition": None}
+               for n in ("zentrale", "kunde_a")}
+
+        def seed(st):
+            st["inventory"] = inv
+            st["checkmk_plan"] = {"patches": {"zentrale": "2.5.0p24", "kunde_a": "2.5.0p24"}, "catchup": {}}
+        update_state(seed)
+        self.assertIn("Checkmk-Update für 2 Site(s)", next_run_text(cfg))
+        Updater(cfg, Log(echo=False), None, None, EmptyRepo()).save_plan()
+        self.assertEqual(load_state()["checkmk_plan"]["patches"], {})
+        self.assertNotIn("Checkmk-Update", next_run_text(cfg))
+
     @unittest.skipUnless(have("gpg", "bash"), "gpg/bash fehlen")
     def test_prepare_script_keys_per_channel(self):
         from umc import setup

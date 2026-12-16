@@ -1572,7 +1572,7 @@ function setCheckmk(st) {
       { k: "min_patch", l: "Mindest-Patchstand vor Major", t: "minpatch", hint: "z. B. 2.6.0=2.5.0p20, leer = keiner", wide: true },
       { k: "auto_patch", l: "Neue Patch-Versionen automatisch laden und einspielen", t: "bool" },
       { k: "major_download", l: "Neue Major-Versionen sofort ins Repo laden", t: "bool" },
-      { k: "major_auto", l: "Major-Updates automatisch einspielen", t: "bool", hint: "nur ein Zweig pro Lauf, erst nach dem neuesten Patch, nur wenn das OS unterstützt wird" },
+      { k: "major_auto", l: "Checkmk-Major-Updates automatisch einspielen", t: "bool", hint: "nur ein Zweig pro Lauf, erst nach dem neuesten Patch, nur wenn das OS unterstützt wird" },
       { k: "auto_rollback", l: "Bei Fehler automatisch auf das Backup zurückrollen", t: "bool" },
       { k: "repo_cleanup", l: "Checkmk-Pakete automatisch aus dem Repo löschen, sobald keine Site sie mehr braucht", t: "bool" },
       { k: "omd_cleanup", l: "Nach erfolgreichem Update alte Checkmk-Versionen auf den Systemen entfernen", t: "bool", hint: "omd cleanup – entfernt nur Versionen, die keine Site nutzt" },

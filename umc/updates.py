@@ -345,11 +345,27 @@ class Updater:
                     prim = False
         return fprs
 
+    def save_plan(self, infos=None):
+        """Plan fürs nächste Wartungsfenster neu berechnen und merken (Übersicht: „Checkmk-Update für N Site(s)“).
+        Ohne infos aus der letzten Erfassung (kein SSH)."""
+        if self.dry:
+            return
+        try:
+            p = self.plan(infos if infos is not None else (load_state().get("inventory") or {}))
+        except Exception as e:  # noqa: BLE001 – nur Anzeige, darf nichts abbrechen
+            self.log.warn(f"Plan für das Wartungsfenster nicht berechenbar: {e}")
+            return
+        update_state(lambda s: s.update({"checkmk_plan": {
+            "time": now().isoformat(timespec="seconds"), "patches": p["patches"], "catchup": p["catchup"],
+            "major": p["major"], "blocked": p["blocked"]}}))
+
     def refresh_all(self, only=None):
         """Aktualisieren: Vorprüfung aller Systeme (Verbindung, sudo, Uhrzeit, Tunnel) und danach Stand neu erfassen
         (OS, offene Updates, Checkmk). Fehler, die nur an der Vorprüfung lagen, verschwinden danach aus der Übersicht."""
         ok = self.check_all(only)
-        return self.inventory_all(only, pending=True) and ok
+        ok = self.inventory_all(only, pending=True) and ok
+        self.save_plan()
+        return ok
 
     def check_all(self, only=None):
         results = {}

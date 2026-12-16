@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.5.4-46C8A8">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.5.5-46C8A8">
   <img alt="Python" src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white">
   <img alt="Abhängigkeiten" src="https://img.shields.io/badge/abh%C3%A4ngigkeiten-keine-46C8A8">
   <img alt="Checkmk" src="https://img.shields.io/badge/Checkmk-2.x-F0B24A">

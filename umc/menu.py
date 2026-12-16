@@ -167,7 +167,7 @@ def status_view(ctx, wait=True):
                      "(kein automatisches Upgrade)"))
     s = cfg["schedule"]
     print(f"  Wartungsfenster:       {weekdays_de(s['weekdays'])} {s['start']}-{s['end']} ({s['timezone']})"
-          f"   Major automatisch: {'ja' if cfg['checkmk'].get('major_auto') else 'nein'}")
+          f"   Checkmk-Major automatisch: {'ja' if cfg['checkmk'].get('major_auto') else 'nein'}")
     lm = st.get("last_maintenance")
     if lm:
         print(f"  Letzter Wartungslauf:  {_ts(lm)}")
@@ -648,14 +648,8 @@ def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
     if not repo.dry:
         update_state(lambda s: s.update({"repo_sync_result": {"time": now().isoformat(timespec="seconds"), "ok": ok}}))
     if not repo.dry:
-        try:
-            blocked = list(upd.plan().get("blocked", []))
-        except Exception:
-            blocked = []
-        def _save(s):
-            s["checkmk_check"] = {"time": now().isoformat(timespec="seconds"), **res}
-            s.setdefault("checkmk_plan", {}).update({"time": now().isoformat(timespec="seconds"), "blocked": blocked})
-        update_state(_save)
+        update_state(lambda s: s.update({"checkmk_check": {"time": now().isoformat(timespec="seconds"), **res}}))
+        upd.save_plan()           # nach Sync und Freigaben: was das nächste Wartungsfenster wirklich tut
     nt = Notifier(cfg, log, repo.dry)
     repo.flush_sig_alerts()             # eigene, sofortige Meldung (unabhaengig von 'nur bei Problemen')
     problems = []

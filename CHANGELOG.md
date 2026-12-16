@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.5.5
+
+- **Wartungsfenster-Vorschau stimmt wieder:** „Checkmk-Update für N Site(s)“ (Hauptmenü, Übersicht, Checkmk-Service)
+  wird nach jedem Repo-Sync und mit **a) Aktualisieren** aus dem aktuellen Inhalt von Repo 2 neu berechnet. Bisher
+  blieb der Plan des letzten Checkmk-Laufs stehen, auch wenn Repo 2 inzwischen keine passende Version mehr hatte.
+- Beschriftung **„Checkmk-Major automatisch“** statt „Major automatisch“ (Status-Übersicht, Einstellungen,
+  Assistent): die Einstellung gilt nur für Checkmk-Zweige, nie für OS-Major-Upgrades.
+- Hilfe: Ablauf für ein OS-Major-Upgrade von Hand (z. B. Ubuntu 24.04 → 26.04) mit Checkmk.
+
 ## 0.5.4
 
 - **Hauptmenü a) Aktualisieren** (Weboberfläche: Übersicht → Aktualisieren, Befehl `refresh`): prüft alle Systeme
