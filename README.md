@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.6.0-46C8A8">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.6.1-46C8A8">
   <img alt="Python" src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white">
   <img alt="Abhängigkeiten" src="https://img.shields.io/badge/abh%C3%A4ngigkeiten-keine-46C8A8">
   <img alt="Checkmk" src="https://img.shields.io/badge/Checkmk-2.x-F0B24A">
@@ -144,7 +144,8 @@ Ohne Lauf kein Tunnel, ohne Tunnel keine Pakete: Updates kommen nur aus dem gest
 - **Labortest:** Direkt nach dem Repo-Sync spielt der Update-Server das Neue auf den Labor-VMs ein – genau wie im
   Wartungsfenster, ab dem im Labor installierten Stand – und prüft danach technisch Dienste, Version und
   Weboberfläche. Schlägt das fehl, geht das Labor zurück auf den vorherigen Stand; sonst bleibt die neue Version
-  installiert, damit du selbst prüfen kannst. Zurücksetzen von Hand: Menü `f → r`.
+  installiert, damit du selbst prüfen kannst – bis eine neuere Version kommt. Zurücksetzen von Hand (Checkmk-Site
+  oder OS-Stand, fehlende Versionen werden dafür in Repo 1 bereitgestellt): Menü `f → r`.
 - **Freigabe:** von Hand (Menü `f`, Weboberfläche, `updatemanager-checkmk release …`) oder automatisch nach Regeln,
   z. B. „Betriebssysteme nach bestandenem Labortest + 1 Tag Wartezeit, Checkmk nur von Hand“. Freigegeben wird genau
   die getestete Datei (SHA256), mit signiertem Protokoll. Danach verschwindet sie aus Repo 1.

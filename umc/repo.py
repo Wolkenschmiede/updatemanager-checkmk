@@ -418,6 +418,16 @@ class Repo:
         self.remember_snapshots()
         return ok
 
+    def snapshot_packages(self, p, snap):
+        """apt: {paket: version} eines Stands (aus aptly) – Grundlage zum Zurücksetzen des Labors."""
+        rc, out = self.aptly("snapshot", "show", "-with-packages", snap, mutating=False, quiet=True, timeout=600)
+        res = {}
+        for line in out.splitlines() if rc == 0 else []:
+            m = re.match(r"^\s+([a-z0-9][a-z0-9+.-]*)_([^_\s]+)_(amd64|all)\s*$", line)
+            if m:
+                res[m.group(1)] = m.group(2)
+        return res
+
     def publish_os(self, p, snap, kind):
         """Einen Stand im Test- oder Freigabe-Repo veröffentlichen."""
         if p["family"] == "apt":

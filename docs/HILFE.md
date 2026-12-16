@@ -727,21 +727,39 @@ im Wartungsfenster. Der Test läuft **auf dem Labor-System selbst**; der Update-
 - Hing ein Test länger als 12 Stunden (Absturz, Neustart des Update-Servers), wird er beim nächsten Lauf als
   abgebrochen markiert.
 
+### Was im Labor bleibt
+
+Was der Labortest im Labor installiert hat – Checkmk-Version wie OS-Stand –, **bleibt dort**, bis eine **neuere**
+Version kommt, du es **von Hand zurücksetzt** oder ein **fehlgeschlagener Labortest** es automatisch zurücknimmt
+(Rollback, abschaltbar unter **f → 7**). Der automatische Labortest testet nur, was neuer ist als im Labor
+installiert; ältere Versionen nur von Hand (**f → 2**). Die Einstellung „vor jedem Test auf den Produktivstand
+zurücksetzen“ (**f → 7**, Standard aus) setzt das Labor bewusst vor jedem Checkmk-Test zurück.
+
 ### Labor zurücksetzen (von Hand)
 
-Ist bei deinen eigenen Tests im Labor etwas kaputtgegangen, setzt **f → r** (Weboberfläche: **Freigaben → Labor →
-Labor zurücksetzen**, Befehl `lab-reset`) die Labor-Site auf eine ältere Checkmk-Version zurück – aus einem Backup im
-Labor; der aktuelle Stand wird vorher gesichert.
+**f → r** (Weboberfläche: **Freigaben → Labor → Labor zurücksetzen**) fragt zuerst, was zurückgesetzt wird:
 
-| Ziel | Bedeutung |
-|---|---|
-| `vorher` (Standard) | nächstältere Version mit Backup im Labor – meist der Stand vor dem letzten Labortest |
-| `produktiv` | Produktivstand (neueste freigegebene Version des Zweigs) |
-| `2.5.0p24` | genau diese Version (muss in Repo 1 oder Repo 2 liegen und ein Backup im Labor haben, sonst `omd update` auf die ältere Version) |
+| Was | Ziel | Befehl |
+|---|---|---|
+| **Checkmk-Site** | `vorher` (nächstältere Version mit Backup im Labor – meist der Stand vor dem letzten Labortest), `produktiv` (neueste freigegebene Version des Zweigs) oder eine bestimmte Version wie `2.5.0p1` | `lab-reset [vorher\|produktiv\|VERSION]` |
+| **Betriebssystem** | Produktivstand (Repo 2) oder ein älterer, noch vorhandener Stand derselben Major-Version | `lab-reset-os [produktiv\|STAND]` |
+| **nur bereitstellen** | Checkmk-Version für einen späteren Rollback nach Repo 1 laden | `provide checkmk VERSION` |
 
-Meist ist das nicht nötig: Der nächste Labortest installiert die neue Version ohnehin darüber und sichert vorher.
-Nützlich ist es, wenn deine Tests die Site so verändert haben, dass das nächste Update nicht mehr sauber startet.
-OS-Pakete lassen sich nicht zurückdrehen; dafür sorgt der nächste OS-Stand.
+**Checkmk:** Der aktuelle Stand wird vorher gesichert; zurück geht es aus einem Backup im Labor, sonst per
+`omd update` auf die ältere Version (von Checkmk nicht offiziell unterstützt – misslingt es, wird die Sicherung
+zurückgespielt). **Liegt die Version in keinem Repo mehr**, lädt das Programm sie beim Hersteller (Signatur geprüft)
+und stellt sie in Repo 1 bereit.
+
+**Bereitgestellte Versionen** (Status *für einen Rollback im Labor bereitgestellt*) sind **kein Release-Kandidat**:
+kein automatischer Labortest, keine Freigabe-Erinnerung, keine automatische Freigabe. Sie bleiben mindestens 7 Tage in
+Repo 1, solange sie im Labor installiert sind immer; danach räumt die Aufbewahrung sie weg.
+
+**Betriebssystem:** Alle Pakete des Labors werden auf die Version des gewählten Stands gesetzt, auch Downgrades
+(`apt-get install paket=version --allow-downgrades`); der Stand liegt dafür kurz in Repo 1, danach ist Repo 1 wieder wie
+vorher. Pakete, die es im Stand nicht gibt (z. B. Checkmk), bleiben unberührt; bei Bedarf startet das System neu.
+Ältere Stände gibt es, solange die Aufbewahrung sie behält (**f → 6**). dnf/zypper: nur zurück auf den
+Produktivstand (`distro-sync` bzw. `zypper dup` aus Repo 2). **Eine ältere Major-Version** (z. B. nach einem
+OS-Upgrade-Test von Ubuntu 26.04 zurück auf 24.04) geht nur über einen **Snapshot der VM**.
 
 ### Von Hand
 
@@ -751,6 +769,8 @@ OS-Pakete lassen sich nicht zurückdrehen; dafür sorgt der nächste OS-Stand.
 | eine Checkmk-Version | **f → 2** | `labtest checkmk 2.5.0p15` (`--produktiv`: vorher auf den Produktivstand zurücksetzen) |
 | einen OS-Stand | **f → 2** | `labtest os ubuntu-noble [STAND]` |
 | Labor-Site zurücksetzen | **f → r** | `lab-reset [ZIEL] [--only NAME]` (ZIEL: vorher, produktiv oder eine Version) |
+| Labor-Betriebssystem zurücksetzen | **f → r** → Betriebssystem | `lab-reset-os [produktiv\|STAND] --only NAME` |
+| Checkmk-Version für einen Rollback bereitstellen | **f → r** → nur bereitstellen | `provide checkmk VERSION` |
 | Labor-Systeme und letzte Tests | **2** | `lab-systems` |
 | Testergebnis ohne Labor eintragen | **f → 3** | `test-result …` (Kapitel „Repo 1 (Test) und Repo 2 (Freigabe)“) |
 
@@ -830,7 +850,8 @@ Nur Ubuntu ist im Labor erprobt; die anderen Wege sind eingebaut, aber noch nich
 
 - **Checkmk:** Die installierte Version muss es genau so für das neue OS geben (z. B. Ubuntu 26.04 ab Checkmk
   2.5.0p1). Fehlt sie, steht das beim Upgrade-Weg („Checkmk 2.5.0 gibt es (noch) nicht für …“) – vorher Checkmk
-  auf eine Version bringen, die es für beide Betriebssysteme gibt.
+  auf eine Version bringen, die es für beide Betriebssysteme gibt. Für den Labortest zählt nur die Version des
+  Labors; fehlt eine Version nur bei Kunden, läuft der Labortest trotzdem, deren Upgrade bleibt bis dahin gesperrt.
 - **Labor:** ein Labor-System mit dem alten OS. Nach dem Test läuft es auf dem neuen OS – für Tests des alten OS
   danach ein zweites Labor-System anlegen oder einen Snapshot zurückspielen. Mehrere Labor-Systeme mit
   verschiedenen Betriebssystemen sind möglich (Menü **2 → l**); getestet wird jeweils auf dem passenden.
@@ -1333,7 +1354,7 @@ Protokolle: `/opt/updatemanager-checkmk/logs/` (Menü 6) · Timer: `systemctl li
 
 ---
 
-## Grenzen (Stand 0.6.0)
+## Grenzen (Stand 0.6.1)
 
 - **OS-Upgrades:** nur der Ubuntu-Weg ist im Labor erprobt. Debian, Leapp (RHEL, Oracle, AlmaLinux, CentOS Stream)
   und openSUSE Leap sind eingebaut, aber ungetestet. Rocky Linux und SLES 15 → 16 nur von Hand. Ein OS-Upgrade

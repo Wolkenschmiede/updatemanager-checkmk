@@ -54,7 +54,12 @@ Befehle:
                                  Stand (--produktiv: vorher auf den Produktivstand zurücksetzen)
   labtest os PROFIL [STAND]      OS-Stand im Labor testen (Standard: aktueller Stand in Repo 1)
   lab-reset [vorher|produktiv|VERSION]  Labor-Site zurücksetzen (Standard: vorher = Stand vor dem letzten
-                                 Labortest; --only NAME für ein Labor-System)
+                                 Labortest; --only NAME für ein Labor-System). Liegt VERSION in keinem Repo,
+                                 wird sie beim Hersteller geladen und für den Rollback bereitgestellt
+  lab-reset-os [produktiv|STAND] Betriebssystem der Labor-Systeme auf einen älteren Stand derselben Major-Version
+                                 (auch Downgrades; ältere Major-Version nur per Snapshot der VM)
+  provide checkmk VERSION        Checkmk-Version für einen Rollback in Repo 1 laden (kein Release-Kandidat,
+                                 Signatur geprüft; --profile ID für ein Betriebssystem)
   os-majors              Systeme, für die es eine neue OS-Major-Version gibt
   os-upgrade             OS-Upgrade-Wege (neue Major-Version, z. B. Ubuntu 24.04 -> 26.04) und ihr Stand
   os-upgrade labtest WEG         Upgrade auf EINEM Labor-System mit dem alten OS testen (bleibt danach neu)
@@ -332,6 +337,30 @@ def _lab_reset(upd, args, only):
         print(red("Aufruf: updatemanager-checkmk lab-reset [vorher|produktiv|VERSION] [--only NAME]"))
         return False
     return LabTest(upd).reset(only, target) is True
+
+
+def _lab_reset_os(upd, args, only):
+    from .labtest import LabTest
+    target = args[1] if len(args) > 1 else "produktiv"
+    if target != "produktiv" and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$", target):
+        print(red("Aufruf: updatemanager-checkmk lab-reset-os [produktiv|STAND] [--only NAME]"))
+        return False
+    return LabTest(upd).reset_os(only, target) is not False
+
+
+def _provide(cfg, rp, args, prof_opt, comment):
+    from .release import Releases
+    if len(args) < 3 or args[1] != "checkmk" or not re.match(r"^\d+\.\d+\.\d+(?:p\d+)?$", args[2]):
+        print(red("Aufruf: updatemanager-checkmk provide checkmk VERSION [--profile ID]"))
+        return False
+    profs = None
+    if prof_opt:
+        p = cfg["os_profiles"].get(prof_opt)
+        if not p:
+            print(red(f"Unbekanntes Profil: {prof_opt}"))
+            return False
+        profs = [p]
+    return Releases(rp).provide_checkmk(args[2], profs, comment=comment)
 
 
 def print_todo(cfg):
@@ -630,6 +659,8 @@ def main(argv):
             "lab-rollback": ("labor", lambda u, r, a, rp, lg: _lab_rollback(cfg, u, only, cmk_opt, flags)),
             "labtest": ("labortest", lambda u, r, a, rp, lg: _labtest(u, args, flags)),
             "lab-reset": ("labor", lambda u, r, a, rp, lg: _lab_reset(u, args, only)),
+            "lab-reset-os": ("labor", lambda u, r, a, rp, lg: _lab_reset_os(u, args, only)),
+            "provide": ("freigabe", lambda u, r, a, rp, lg: _provide(cfg, rp, args, prof_opt, comment)),
             "repo-export": ("export", lambda u, r, a, rp, lg: _export(rp, repo_raw or "freigabe", prof_opt,
                                                                        flags["--nur-checkmk"], fmt_opt)),
             "repo-import": ("import", lambda u, r, a, rp, lg: _need(args, 1, "repo-import DATEI")

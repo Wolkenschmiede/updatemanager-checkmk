@@ -473,7 +473,7 @@ class DiscoverTest(unittest.TestCase):
         self.cfg["os_profiles"]["rocky-9"] = {"id": "rocky-9", "family": "dnf", "distro": "rocky", "version": "9.5",
                                               "label": "Rocky Linux 9.5", "repos": [], "enabled": True}
         config.save(self.cfg)
-        for n in ("kunde_a", "zentrale"):
+        for n in ("kunde_a", "zentrale", "labor1"):
             inv(n, "2.5.0p24", os_version="24.04")
         inv("kunde_b", "2.5.0p24", profile="rocky-9", os_id="rocky", os_version="9.5", label="Rocky Linux 9.5")
         self.upd = FakeUpd(self.cfg, FakeRemote())
@@ -493,10 +493,51 @@ class DiscoverTest(unittest.TestCase):
         self.assertEqual(osu.discover(), [])                                # nur einmal
         osu.after_sync()
         self.assertEqual(osupgrade.entries()[KEY]["checkmk"], {"2.5.0p24": "ok"})
+        self.assertEqual(osupgrade.entries()[KEY]["note"], "")
         self.assertEqual(osupgrade.entries()[KEY]["snapshot"], "pub-ubuntu-resolute-20261216-050000")
         from umc.repo import Repo
         r = Repo(self.cfg, Log(echo=False))
         self.assertIn("ubuntu-resolute", [x["id"] for x in r.profiles()])  # wird gespiegelt
+
+
+class LabVersionTest(unittest.TestCase):
+    """Fehlt Checkmk nur für die Kunden-Version, läuft der Labortest trotzdem (Hinweis statt Blocker)."""
+    def setUp(self):
+        reset_state()
+        self.cfg = setup_cfg()
+        self.cfg["os_profiles"]["ubuntu-resolute"] = resolute()
+        for n in ("kunde_a", "kunde_b", "zentrale"):
+            inv(n, "2.5.0", os_version="24.04")
+        inv("labor1", "2.5.0p24", os_version="24.04")
+        e = {"key": KEY, "from": "ubuntu-noble", "to": "ubuntu-resolute", "from_label": "Ubuntu 24.04",
+             "to_label": "Ubuntu 26.04 LTS", "method": "apt", "reason": "", "status": "neu", "systems": {},
+             "checkmk": {}, "found": "2026-12-16T05:00:00+01:00"}
+        update_state(lambda s: s.setdefault("freigaben", {}).setdefault("upgrade", {}).update({KEY: e}))
+        self.upd = FakeUpd(self.cfg, FakeRemote())
+        self.upd.repo.fetch_version = lambda v, profs: {profs[0]["id"]: "fehlt" if v == "2.5.0" else "ok"}
+
+    def test_customer_version_missing_is_only_a_hint(self):
+        osu = osupgrade.OsUpgrade(self.upd)
+        osu.after_sync()
+        e = osupgrade.entries()[KEY]
+        self.assertEqual(e["checkmk"], {"2.5.0": "fehlt", "2.5.0p24": "ok"})
+        self.assertEqual(e["note"], "")                                    # Labortest kann laufen
+        self.assertIn("kunde_a, kunde_b, zentrale", e["hint"])
+        self.assertIn("Hinweis: Checkmk 2.5.0 gibt es", osupgrade.text(self.cfg, e))
+        ran = []
+        osu.labtest = lambda key, notify=True: ran.append(key) or True
+        osu.run_open_labtests()
+        self.assertEqual(ran, [KEY])
+
+    def test_lab_version_missing_blocks_labtest(self):
+        self.upd.repo.fetch_version = lambda v, profs: {profs[0]["id"]: "fehlt"}
+        osu = osupgrade.OsUpgrade(self.upd)
+        osu.after_sync()
+        self.assertIn("2.5.0p24 (Labor)", osupgrade.entries()[KEY]["note"])
+        ran = []
+        osu.labtest = lambda key, notify=True: ran.append(key) or True
+        osu.run_open_labtests()
+        self.assertEqual(ran, [])
 
 
 if __name__ == "__main__":

@@ -30,8 +30,9 @@ STATUS = {
     "neu": "neu in Repo 1", "im_test": "im Labortest", "test_ok": "Test bestanden",
     "test_fehler": "Test fehlgeschlagen", "freigegeben": "freigegeben", "zurueckgezogen": "zurückgezogen",
     "ersetzt": "durch neueren Stand ersetzt", "archiviert": "aus Repo 2 entfernt (Aufbewahrung)",
-    "geloescht": "gelöscht",
+    "geloescht": "gelöscht", "bereitgestellt": "für einen Rollback im Labor bereitgestellt",
 }
+PROVIDE_DAYS = 7          # so lange bleibt eine bereitgestellte Version mindestens in Repo 1
 OPEN = ("neu", "im_test", "test_ok", "test_fehler")
 MODES = {"manuell": "nur manuell", "nach_test": "automatisch nach bestandenem Labortest",
          "ungetestet": "automatisch ohne Test"}
@@ -106,7 +107,7 @@ def in_repo1(edition, ver):
     e = data()["checkmk"].get(cmk_key(edition, ver))
     if e is None:                       # Datei ohne Eintrag (sollte es nicht geben): sichtbar lassen
         return True
-    return e.get("status") in OPEN and e.get("in_test", True) is not False
+    return e.get("status") in OPEN + ("bereitgestellt",) and e.get("in_test", True) is not False
 
 
 def test_removed(pid):
@@ -546,6 +547,46 @@ class Releases:
                                                                          f"durch {by or who()}"], "warn")
         return True
 
+    # ------------------------------------------------------------ für einen Rollback bereitstellen
+    def provide_checkmk(self, ver, profiles=None, by=None, comment=""):
+        """Checkmk-Version für einen Rollback im Labor nach Repo 1 bringen – beim Hersteller laden (Signatur geprüft),
+        falls sie nicht mehr in der Ablage liegt. Sie ist kein Release-Kandidat: kein automatischer Labortest, keine
+        Freigabe-Erinnerung; nach PROVIDE_DAYS Tagen räumt die Aufbewahrung sie weg, wenn sie nicht installiert ist.
+        Liegt sie schon in Repo 1 oder Repo 2, ändert sich nichts. True/False."""
+        ed = self.cfg["checkmk"]["edition"]
+        k = cmk_key(ed, ver)
+        profs = profiles or self.repo.profiles()
+        before = dict(data()["checkmk"].get(k) or {})
+        res = self.repo.fetch_version(ver, profs)
+        bad = [pid for pid, st in res.items() if st != "ok"]
+        if bad:
+            why = {"fehlt": "gibt es beim Hersteller nicht für", "fehler": "nicht ladbar für"}
+            self.log.err("; ".join(f"Checkmk {ver} {why.get(res[p], res[p])} {p}" for p in bad))
+            if len(bad) == len(res):
+                return False
+        if self.dry:
+            return True
+        st = before.get("status")
+        was_out = not before or st in ("geloescht", "archiviert", "zurueckgezogen", "ersetzt") or \
+            (before.get("in_test") is False and st != "freigegeben")
+        if was_out and st != "freigegeben":
+            def fn(d):
+                x = d["checkmk"].get(k)
+                if x and x.get("status") != "freigegeben":
+                    x["status"], x["in_test"], x["provided"] = "bereitgestellt", True, _iso()
+                    _hist(x, "bereitgestellt", "für einen Rollback im Labor (Repo 1)" + (f" – {comment}" if comment
+                                                                                       else ""), by)
+            _update(fn)
+            for p in profs:
+                if p["id"] not in bad:
+                    self.repo.ensure_checkmk_repo(p, TEST)
+            self.log.ok(f"Checkmk {ver} liegt jetzt für einen Rollback in Repo 1 (bleibt mindestens "
+                        f"{PROVIDE_DAYS} Tage, solange installiert immer)")
+        else:
+            where = "Repo 2" if st == "freigegeben" else "Repo 1"
+            self.log.ok(f"Checkmk {ver} liegt schon in {where} – das Labor kann sie installieren")
+        return True
+
     # ------------------------------------------------------------ Testergebnis
     def set_test(self, stream, key, ok, *, by=None, comment="", log_path=None, systems=None, running=False,
                  aborted=False):
@@ -690,7 +731,8 @@ class Releases:
             keep = {e["version"] for e in in_test[-int(r["checkmk_versions"]):]} if int(r["checkmk_versions"]) else set()
             for e in in_test:
                 v = e["version"]
-                prot = e["status"] == "im_test" or any(x[1] == ed and x[2] == v and x[3] == TEST for x in inst)
+                prot = e["status"] == "im_test" or any(x[1] == ed and x[2] == v and x[3] == TEST for x in inst) \
+                    or (e["status"] == "bereitgestellt" and age_days(e.get("provided") or e["found"]) < PROVIDE_DAYS)
                 too_old = int(r.get("max_age_days") or 0) and age_days(e["found"]) > int(r["max_age_days"]) \
                     and e is not in_test[-1]
                 if not prot and (v not in keep or too_old):

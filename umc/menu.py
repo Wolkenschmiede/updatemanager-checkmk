@@ -821,10 +821,21 @@ def lab_reset_dialog(ctx):
         pause()
         return
     header("Labor zurücksetzen")
+    print("  Was im Labor installiert ist, bleibt dort, bis eine neuere Version kommt oder du es hier zurücksetzt")
+    print("  (bzw. ein fehlgeschlagener Labortest es automatisch zurücknimmt).")
+    for r in labs:
+        print(f"    {r['name']:<16} Site {r['site']:<12} Checkmk {r['checkmk'] or '?':<12} {r['label'] or ''}")
+    what = ask_choice("Was zurücksetzen?", [
+        ("checkmk", "Checkmk-Site auf eine ältere Version (aus einem Backup im Labor; fehlt die Version im Repo,"
+                    " wird sie geladen)"),
+        ("os", "Betriebssystem auf einen älteren Stand derselben Major-Version (auch Downgrades)"),
+        ("provide", "nur bereitstellen: Checkmk-Version für einen späteren Rollback in Repo 1 laden")], "checkmk")
+    if what == "os":
+        return _lab_reset_os_dialog(ctx, labs)
+    if what == "provide":
+        return _provide_dialog(ctx)
     print("  Setzt die Labor-Site auf eine ältere Checkmk-Version – aus einem Backup im Labor. Vorher wird der")
     print("  aktuelle Stand gesichert. Der nächste Labortest installiert die neue Version wieder darüber.")
-    for r in labs:
-        print(f"    {r['name']:<16} Site {r['site']:<12} Checkmk {r['checkmk'] or '?'}")
     only = None
     if len(labs) > 1:
         raw = ask(f"Labor-System (Enter = alle: {', '.join(r['name'] for r in labs)})", "", required=False)
@@ -844,6 +855,40 @@ def lab_reset_dialog(ctx):
             return
     _run_logged(ctx, "labor", lambda lg, r, a, rp, u: LabTest(u).reset(only, target) is True,
                 "Labor-Site jetzt zurücksetzen?")
+
+
+def _lab_reset_os_dialog(ctx, labs):
+    from .labtest import LabTest
+    from .release import fmt_snapshot
+    labs = [r for r in labs if r["profile"]]
+    if len(labs) > 1:
+        names = [r["name"] for r in labs]
+        n = ask(f"Labor-System ({', '.join(names)})", names[0], validate=lambda x: None if x in names else "Name")
+        labs = [r for r in labs if r["name"] == n]
+    r = labs[0]
+    print(f"  {r['name']}: {r['label']}")
+    print(dim("  Zurück auf eine ältere Major-Version (z. B. von Ubuntu 26.04 auf 24.04) geht nur über einen Snapshot"))
+    print(dim("  der VM. Hier: ein älterer Stand derselben Version – alle Pakete auf dessen Version (auch Downgrades)."))
+    opts = [("produktiv", f"Produktivstand (Repo 2): {fmt_snapshot(r['os_prod']) if r['os_prod'] else '–'}")]
+    if r["family"] == "apt":
+        opts += [(s, f"Stand {fmt_snapshot(s)}" + (" (Produktivstand)" if s == r["os_prod"] else ""))
+                 for s in r["os_snapshots"] if s != r["os_prod"]][:12]
+    else:
+        print(dim("  dnf/zypper: nur zurück auf den Produktivstand."))
+    target = ask_choice("Zurück auf", opts, "produktiv")
+    _run_logged(ctx, "labor", lambda lg, rr, a, rp, u: LabTest(u).reset_os([r["name"]], target) is not False,
+                f"Betriebssystem von {r['name']} jetzt zurücksetzen? Vorher am besten einen Snapshot der VM.")
+
+
+def _provide_dialog(ctx):
+    from .release import Releases
+    print(dim("  Lädt eine Checkmk-Version beim Hersteller (Signatur geprüft) nach Repo 1 – nur für Rollbacks im Labor,"))
+    print(dim("  kein Release-Kandidat. Sie bleibt mindestens 7 Tage, solange sie installiert ist immer."))
+    ver = ask("Version (z. B. 2.5.0p1)", "", required=False,
+              validate=lambda x: None if not x or re.match(r"^\d+\.\d+\.\d+(?:p\d+)?$", x) else "Format 2.5.0p1")
+    if not ver:
+        return
+    _run_logged(ctx, "freigabe", lambda lg, rr, a, rp, u: Releases(rp).provide_checkmk(ver, comment="von Hand"))
 
 
 def _edit_labtest(ctx):
@@ -1468,8 +1513,8 @@ RELEASE_HELP = [
     "Labortest         – spielt das Neue auf den Labor-Systemen ein, genau wie im Wartungsfenster, und prüft",
     "                    danach technisch Dienste, Version und Weboberfläche. Läuft automatisch nach jedem",
     "                    Repo-Sync. Die neue Version bleibt im Labor installiert – für deine eigene Prüfung.",
-    "Labor zurücksetzen – Labor-Site auf eine ältere Version (z. B. vor dem letzten Test), falls bei deinen",
-    "                    Tests etwas kaputtgeht.",
+    "Labor zurücksetzen – Labor-Site oder Betriebssystem auf einen älteren Stand, falls bei deinen Tests",
+    "                    etwas kaputtgeht; fehlende Checkmk-Versionen werden dafür in Repo 1 bereitgestellt.",
     "Regeln            – bestimmen, was automatisch freigegeben wird (z. B. Betriebssysteme nach bestandenem",
     "                    Labortest + 1 Tag Wartezeit). Alles andere gibst du hier von Hand frei.",
     "Zurückziehen      – nimmt eine Freigabe zurück (Repo 2 wieder wie vorher). Installiertes bleibt installiert.",
@@ -1666,7 +1711,7 @@ def releases_menu(ctx):
             ("2", "Labortest starten", "Neues auf den Labor-Systemen testen"),
             ("3", "Testergebnis eintragen", "selbst getestet (ohne Labor-System)"),
             ("4", "Freigabe zurückziehen", "Repo 2 wieder wie vorher"),
-            ("r", "Labor zurücksetzen", "Labor-Site auf eine ältere Version, z. B. nach deinen Tests"),
+            ("r", "Labor zurücksetzen", "Checkmk-Site oder Betriebssystem, Version bereitstellen"),
             (None, ""),
             ("5", "Regeln", "was automatisch freigegeben wird"),
             ("6", "Aufbewahrung", "wie viele Stände je Repo bleiben"),

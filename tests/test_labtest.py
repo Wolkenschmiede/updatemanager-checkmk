@@ -620,3 +620,86 @@ class CliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LabStaysTest(unittest.TestCase):
+    """0.6.1: Was im Labor installiert ist, bleibt – bis eine neuere Version kommt oder von Hand zurückgesetzt wird."""
+    def setUp(self):
+        reset_state()
+        self.cfg = base_cfg()
+        inv("zentrale", "2.5.0p1")
+        add_cmk("2.5.0p1", "freigegeben")
+
+    def test_auto_labtest_never_goes_below_installed_version(self):
+        add_cmk("2.5.0p2")                       # z. B. von Hand geladen, älter als im Labor installiert
+        inv("labor1", "2.5.0p3")
+        upd = FakeUpd(self.cfg, {"labor1": "2.5.0p3"})
+        self.assertEqual(LabTest(upd).candidates(), [])
+        add_cmk("2.5.0p4")
+        self.assertEqual(LabTest(upd).candidates(), [("checkmk", ED, "2.5.0p4")])
+
+    def test_provide_marks_rollback_version_and_reset_loads_it(self):
+        upd = FakeUpd(self.cfg, {"labor1": "2.5.0p24"})
+        loaded = []
+
+        def fetch(ver, profiles=None):
+            loaded.append(ver)
+            release.register_checkmk(upd.repo, ED, ver, profiles[0], Path(__file__))
+            return {profiles[0]["id"]: "ok"}
+        upd.repo.fetch_version = fetch
+        upd.repo.ensure_checkmk_repo = lambda p, kind=None: True
+        upd.repo.new_checkmk = []
+        backs = []
+
+        def back(self_lab, t, target, fetch=True):
+            backs.append((target, fetch))
+            return True, f"-> {target}"
+        with mock.patch.object(Lab, "checkmk_back", back):
+            self.assertTrue(LabTest(upd).reset(None, "2.5.0p0"))          # liegt in keinem Repo
+        self.assertEqual(loaded, ["2.5.0p0"])
+        self.assertEqual(backs, [("2.5.0p0", False)])
+        e = entry("2.5.0p0")
+        self.assertEqual(e["status"], "bereitgestellt")
+        self.assertTrue(release.in_repo1(ED, "2.5.0p0"))
+        # kein Release-Kandidat: kein Labortest, nichts in „Wartet auf dich“, keine automatische Freigabe
+        inv("labor1", "2.5.0p0")
+        self.assertEqual(LabTest(upd).candidates(), [])
+        from umc.overview import todo
+        self.assertFalse(any("2.5.0p0" in i["text"] for i in todo(self.cfg)))
+        self.cfg["release"]["checkmk"]["mode"] = "ungetestet"
+        upd.repo.profiles = lambda only_used=True: list(self.cfg["os_profiles"].values())
+        with mock.patch.object(Releases, "release_checkmk", side_effect=AssertionError("keine Freigabe erwartet")):
+            Releases(upd.repo).auto_release()
+        # schon in Repo 2: nichts laden, nichts umstellen
+        loaded.clear()
+        self.assertTrue(Releases(upd.repo).provide_checkmk("2.5.0p1", [self.cfg["os_profiles"]["ubuntu-noble"]]))
+        self.assertEqual(entry("2.5.0p1")["status"], "freigegeben")
+
+    def test_reset_os_downgrades_to_chosen_stand(self):
+        upd = FakeUpd(self.cfg, {"labor1": "2.5.0p1"})
+        old, prod = "pub-ubuntu-noble-20261201-050000", "pub-ubuntu-noble-20261202-050000"
+        upd.repo.cur = {TEST: "pub-ubuntu-noble-20261203-050000", PROD: prod}
+        upd.repo.snapshot_packages = lambda p, s: {"openssl": "3.0.1", "nano": "7.2-1", "fehlt": "1"}
+        upd._boot_id = lambda t: "b1"
+        outs = {"dpkg-query": (0, "openssl 3.0.2\nnano 7.2-1\ncheck-mk-community-2.5.0p1 0.noble"),
+                "reboot-required": (1, "")}
+        upd.remote.out = lambda t, cmd, tunnel=False, timeout=60: next(
+            (v for k, v in outs.items() if k in cmd), (0, ""))
+        self.assertTrue(LabTest(upd).reset_os(["labor1"], old))
+        run = [r for r in upd.remote.runs if "--allow-downgrades" in r]
+        self.assertEqual(len(run), 1)
+        self.assertTrue(run[0].endswith("install openssl=3.0.1"))           # nur was abweicht, Checkmk bleibt
+        self.assertEqual(upd.repo.published, [(old, TEST), ("pub-ubuntu-noble-20261203-050000", TEST)])  # Repo 1 zurück
+        self.assertFalse(LabTest(upd).reset_os(["labor1"], "pub-gibt-es-nicht"))      # Stand weg (Aufbewahrung)
+
+    def test_web_and_cli_args(self):
+        from umc import webui
+        b = webui.Jobs()._build
+        _, a, _ = b(self.cfg, {"cmd": "lab-reset-os", "target": "pub-ubuntu-noble-20261201-050000", "only": ["labor1"]})
+        self.assertEqual(a, ["lab-reset-os", "pub-ubuntu-noble-20261201-050000", "--only", "labor1"])
+        _, a, _ = b(self.cfg, {"cmd": "provide", "version": "2.5.0p1"})
+        self.assertEqual(a, ["provide", "checkmk", "2.5.0p1"])
+        for bad in ({"cmd": "lab-reset-os", "target": "produktiv", "only": ["kunde_a"]},
+                    {"cmd": "lab-reset-os", "target": "x;rm"}, {"cmd": "provide", "version": "latest"}):
+            with self.assertRaises(ValueError):
+                b(self.cfg, bad)

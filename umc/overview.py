@@ -216,7 +216,9 @@ def repo_listing(cfg, repo, current=None):
             in_lab = [u for u in users if u in labs]
             r1.append(dict(base, text=_status_sentence(e) + (f" · im Labor installiert ({', '.join(in_lab)})"
                                                              if in_lab else ""),
-                           note=next_step(cfg, "checkmk", e, has_cmk_lab) if e.get("status") in OPEN else ""))
+                           note=next_step(cfg, "checkmk", e, has_cmk_lab) if e.get("status") in OPEN else
+                           ("nur für Rollbacks im Labor – kein Release-Kandidat; bleibt mindestens 7 Tage, solange "
+                            "installiert immer" if e.get("status") == "bereitgestellt" else "")))
         if in2:
             rel = e.get("release") or {}
             r2.append(dict(base, text=_released_text(rel),
