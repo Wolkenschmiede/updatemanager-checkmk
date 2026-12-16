@@ -102,6 +102,7 @@ def status_view(ctx, wait=True):
     header("Status-Übersicht")
     st = load_state()
     hosts = st.get("hosts", {})
+    inv_all = st.get("inventory", {})
     targets = []
     if cfg["master"].get("host"):
         targets.append(("Master", config.master_target(cfg)))
@@ -162,9 +163,11 @@ def status_view(ctx, wait=True):
         print(yellow(f"  Neue Major-Version beim Hersteller: {mv}"))
     for v, pids in (chk.get("unsupported") or {}).items():
         print(yellow(f"  Checkmk {v} nicht verfügbar für: {', '.join(pids)} (OS-Upgrade nötig)"))
+    from .osupgrade import entries as _upg, text as _upg_text
     for n, f in sorted(((st.get("os_majors") or {}).get("systems") or {}).items()):
-        print(yellow(f"  Neue OS-Major-Version für {n}: {f['label']} -> {f['os_id']} {f['latest']} "
-                     "(kein automatisches Upgrade)"))
+        e = next((x for x in _upg().values() if x.get("from") == (inv_all.get(n) or {}).get("profile")), None)
+        how = f"OS-Upgrade: {_upg_text(ctx.cfg, e)} → Menü f → u" if e else "kein automatisches Upgrade"
+        print(yellow(f"  Neue OS-Major-Version für {n}: {f['label']} -> {f['os_id']} {f['latest']} ({how})"))
     s = cfg["schedule"]
     print(f"  Wartungsfenster:       {weekdays_de(s['weekdays'])} {s['start']}-{s['end']} ({s['timezone']})"
           f"   Checkmk-Major automatisch: {'ja' if cfg['checkmk'].get('major_auto') else 'nein'}")
@@ -624,6 +627,12 @@ def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
     unreachable = [n for n, (st, _) in (upd.reports[-1][1].items() if upd.reports else []) if st is False]
     rel = Releases(repo)
     rel.migrate()
+    from .osupgrade import OsUpgrade, entries as upgrade_entries
+    osu = OsUpgrade(upd)
+    try:
+        osu.discover()                    # neue OS-Major-Version? Ziel-OS als Profil anlegen (wird gespiegelt)
+    except Exception as e:
+        log.warn(f"OS-Upgrades: Erkennung fehlgeschlagen: {e}")
     log.step("Herstellersignaturen prüfen (Checkmk-Pakete in Ablage und Repo)")
     sig_bad = repo.verify_store()
     log.step("Checkmk-Versionen prüfen")
@@ -634,11 +643,20 @@ def repo_sync(cfg, log, remote, api, repo, upd, manual=False):
     ok = repo.sync()
     from .notify import announce_new, os_major_check, remind_waiting
     announce_new(cfg, log, repo, repo.dry)            # sofort melden, was neu in Repo 1 ist
+    if any(e.get("status") != "nicht_moeglich" for e in upgrade_entries().values()):
+        log.step("OS-Upgrades: Ziel-OS und Checkmk-Pakete dafür")
+        try:
+            osu.after_sync()
+        except Exception as e:
+            log.warn(f"OS-Upgrades: {e}")
     lab_ok = True
     if cfg["labtest"].get("auto", True) and upd.labs():
         log.step("Labortest (neue Stände auf den Labor-Systemen)")
         from .labtest import LabTest
         lab_ok = LabTest(upd).auto()
+        if any(e.get("status") == "neu" and not e.get("note") for e in upgrade_entries().values()):
+            log.step("Labortest OS-Upgrade (ein Labor-System mit dem alten OS wird umgestellt)")
+            lab_ok = osu.run_open_labtests() and lab_ok
     log.step("Freigaben prüfen (automatische Freigabe nach den Regeln)")
     rel.auto_release()
     log.step("Aufräumen (Aufbewahrung je Repo)")
@@ -835,6 +853,8 @@ def _edit_labtest(ctx):
     lt["major"] = ask_yes("  Auch neue Checkmk-Major-Versionen testen (Freigabe bleibt trotzdem manuell)?",
                           lt.get("major", True))
     lt["os"] = ask_yes("  OS-Stände testen?", lt.get("os", True))
+    lt["os_upgrade"] = ask_yes("  Neue OS-Major-Versionen (OS-Upgrade) auf EINEM Labor-System mit dem alten OS testen?"
+                               " Es bleibt danach auf dem neuen OS.", lt.get("os_upgrade", True))
     print(dim("  Ausgangsstand: Standard ist der im Labor installierte Stand – die getestete Version bleibt installiert"))
     print(dim("  und die nächste wird darüber installiert. Alternativ jedes Mal vom Stand der Kunden (Produktivstand)."))
     lt["start"] = "produktiv" if ask_yes("Labor-Site vor jedem Checkmk-Test auf den Produktivstand zurücksetzen?",
@@ -1204,7 +1224,7 @@ def _todo_lines(cfg, limit=6):
         items = todo(cfg)
     except Exception as e:          # Anzeige darf das Menue nie verhindern
         items = [{"level": "warn", "text": f"Übersicht nicht ermittelbar: {e}", "cli": ""}]
-    where = {"f": "Menü f", "e": "Menü e", "2": "Menü 2", "6": "Menü 6", "1": "Menü 1"}
+    where = {"f": "Menü f", "e": "Menü e", "2": "Menü 2", "6": "Menü 6", "1": "Menü 1", "f → u": "Menü f → u"}
     if items:
         lines.append(bold("Wartet auf dich:"))
         for it in items[:limit]:
@@ -1453,7 +1473,151 @@ RELEASE_HELP = [
     "Regeln            – bestimmen, was automatisch freigegeben wird (z. B. Betriebssysteme nach bestandenem",
     "                    Labortest + 1 Tag Wartezeit). Alles andere gibst du hier von Hand frei.",
     "Zurückziehen      – nimmt eine Freigabe zurück (Repo 2 wieder wie vorher). Installiertes bleibt installiert.",
+    "OS-Upgrades (u)   – neue Major-Version des Betriebssystems (z. B. Ubuntu 24.04 → 26.04): Labortest auf einem",
+    "                    Labor-System mit dem alten OS, deine Prüfung, Freigabe für ausgewählte Systeme, dann im",
+    "                    Wartungsfenster nacheinander, der Master zuletzt. Nie automatisch freigegeben.",
 ]
+
+OSUPGRADE_HELP = [
+    "Gibt es für ein System eine neue Major-Version seines Betriebssystems, legt der Repo-Sync einen Upgrade-Weg an,",
+    "spiegelt das neue OS nach Repo 1 und lädt die laufenden Checkmk-Versionen dafür.",
+    "Labortest    – stellt EIN Labor-System mit dem alten OS um: Probelauf, Site sichern und stoppen, Checkmk-Paket",
+    "               tauschen, Upgrade, Neustart, Prüfung. Läuft automatisch nach dem Repo-Sync (abschaltbar unter",
+    "               f → 7). Das Labor bleibt danach auf dem neuen OS – für deine Prüfung.",
+    "Freigeben    – immer von Hand: das neue OS kommt nach Repo 2, die ausgewählten Systeme (alle vorausgewählt)",
+    "               werden fürs Wartungsfenster vorgemerkt. Weitere Systeme lassen sich später freigeben.",
+    "Wartungsfenster – nach OS- und Checkmk-Updates, ein System nach dem anderen, Kunden zuerst, der Master zuletzt.",
+    "               Nur, wenn noch genug Zeit bleibt (Standard 90 min). Beim ersten Fehler ist Schluss.",
+    "Zurückziehen – nimmt noch nicht umgestellte Systeme wieder heraus. Ein OS-Upgrade lässt sich nicht",
+    "               zurückdrehen – vorher Snapshot/Backup der VM.",
+    "Wege: Ubuntu/Debian (apt), RHEL/Oracle/AlmaLinux/CentOS Stream (Leapp), openSUSE Leap (zypper dup).",
+    "Rocky Linux und SLES 15 → 16 nur von Hand (kein Weg über den Tunnel).",
+]
+
+
+def os_upgrade_menu(ctx):
+    from .osupgrade import OsUpgrade, overview
+    while True:
+        rows = overview(ctx.cfg)
+        info = []
+        if not rows:
+            info.append(dim("Noch kein Upgrade-Weg – entsteht beim Repo-Sync, sobald es für ein System eine neue "
+                            "Major-Version gibt."))
+        for i, r in enumerate(rows, 1):
+            col = {"test_ok": yellow, "test_fehler": red, "freigegeben": green}.get(r["status"], str)
+            info.append(f"{bold(str(i))}) {r['from_label']} → {r['to_label']}   " + col(f"[{r['status_text']}]"))
+            info.append(f"     {r['text']}")
+            if r["systems"]:
+                info.append(dim("     Systeme: " + ", ".join(f"{x['name']} ({x['text']})" for x in r["systems"])))
+            info.append(dim(f"     Weg: {r['method']} · Labor mit dem alten OS: {', '.join(r['labs']) or 'keins'}"))
+        k = menu("OS-Upgrades (neue Major-Version des Betriebssystems)", [
+            ("1", "Labortest starten", "Upgrade auf einem Labor-System mit dem alten OS"),
+            ("2", "Testergebnis eintragen", "deine Prüfung im Labor"),
+            ("3", "Freigeben", "für ausgewählte Systeme (alle vorausgewählt)"),
+            ("4", "Freigabe zurückziehen", "noch nicht umgestellte Systeme"),
+            ("5", "Jetzt ausführen", "freigegebene Systeme sofort umstellen (statt im Wartungsfenster)"),
+        ], info=info, help=OSUPGRADE_HELP)
+        if k is None:
+            return
+        if k == "5":
+            _os_upgrade_now(ctx)
+            continue
+        cand = [r for r in rows if r["status"] != "nicht_moeglich"]
+        if not cand:
+            print(dim("  Kein Upgrade-Weg, der sich automatisch umsetzen lässt."))
+            pause()
+            continue
+        r = cand[0] if len(cand) == 1 else None
+        if not r:
+            n = ask("Welcher Upgrade-Weg? (Nummer, Enter = abbrechen)", "", required=False,
+                    validate=lambda x: None if x.isdigit() and 1 <= int(x) <= len(rows)
+                    and rows[int(x) - 1]["status"] != "nicht_moeglich" else "Nummer aus der Liste")
+            if not n:
+                continue
+            r = rows[int(n) - 1]
+        key, name = r["key"], f"{r['from_label']} → {r['to_label']}"
+        if k == "1":
+            if not r["labs"]:
+                print(red(f"  Kein Labor-System mit {r['from_label']} – Menü 2 → l legt eins an."))
+                pause()
+                continue
+            print(yellow(f"  {r['labs'][0]} wird auf {r['to_label']} umgestellt und bleibt danach so."))
+            _run_logged(ctx, "labortest", lambda lg, rr, a, rp, u: OsUpgrade(u).labtest(key),
+                        confirm=f"Labortest OS-Upgrade {name} jetzt starten?")
+        elif k == "2":
+            ok = ask_yes(f"{name}: hat deine Prüfung im Labor bestanden?", True)
+            c = ask("Was hast du geprüft? (kurz)", validate=lambda x: None if x.strip() else "Bitte kurz beschreiben")
+            _run_logged(ctx, "freigabe", lambda lg, rr, a, rp, u: OsUpgrade(u).set_test(key, ok, c))
+        elif k == "3":
+            _os_upgrade_release(ctx, r)
+        elif k == "4":
+            open_ = [x["name"] for x in r["systems"] if x["status"] == "freigegeben"]
+            if not open_:
+                print(dim("  Kein vorgemerktes System."))
+                pause()
+                continue
+            raw = ask(f"Welche Systeme herausnehmen? (Komma, Enter = alle: {', '.join(open_)})", "", required=False)
+            only = [x.strip() for x in raw.split(",") if x.strip()] or None
+            _run_logged(ctx, "freigabe", lambda lg, rr, a, rp, u: OsUpgrade(u).revoke(key, only),
+                        confirm=f"Freigabe für {', '.join(only or open_)} zurückziehen?")
+
+
+def _os_upgrade_release(ctx, r):
+    from .osupgrade import OsUpgrade
+    cands = r["candidates"]
+    name = f"{r['from_label']} → {r['to_label']}"
+    header(f"Freigabe OS-Upgrade {name}")
+    print(f"  {r['text']}")
+    tested = r["status"] == "test_ok" or (r["status"] == "freigegeben" and (r.get("test") or {}).get("ok"))
+    if not tested:
+        print(yellow("  ! Kein bestandener Labortest" + (" – der letzte Test ist FEHLGESCHLAGEN." if
+                                                         r["status"] == "test_fehler" else ".")))
+    if not cands:
+        print(dim(f"  Kein Kunde und kein Master läuft auf {r['from_label']}."))
+    for i, n in enumerate(cands, 1):
+        print(f"  [x] {bold(str(i))}) {n}")
+    sel = list(cands)
+    if cands:
+        raw = ask("Enter = alle oben. Zum Abwählen Nummern angeben (z. B. 2,3)", "", required=False,
+                  validate=lambda x: None if not x or all(p.strip().isdigit() and 1 <= int(p) <= len(cands)
+                                                           for p in x.split(",")) else "Nummern aus der Liste")
+        drop = {cands[int(p) - 1] for p in raw.split(",") if p.strip()}
+        sel = [n for n in cands if n not in drop]
+    print()
+    print(f"  Freigegeben werden: {bold(', '.join(sel) or 'keine Systeme (nur das neue OS nach Repo 2)')}")
+    print(dim("  Danach liegt das neue OS in Repo 2. Die Systeme werden im nächsten Wartungsfenster nacheinander"))
+    print(dim("  umgestellt, der Master zuletzt. Ein OS-Upgrade lässt sich nicht zurückdrehen – vorher Snapshot!"))
+    untested = False
+    if not tested:
+        untested = ask_yes("Trotzdem OHNE bestandenen Labortest freigeben?", False)
+        if not untested:
+            return
+    c = ask("Kommentar (optional)", "", required=False)
+    if not ask_yes("Freigeben?", True):
+        return
+    _run_logged(ctx, "freigabe", lambda lg, rr, a, rp, u: OsUpgrade(u).release(r["key"], sel, comment=c,
+                                                                                allow_untested=untested))
+
+
+def _os_upgrade_now(ctx):
+    from .osupgrade import OsUpgrade
+    log, remote, api, repo, upd = ctx.tools()
+    log.echo = False
+    todo = OsUpgrade(upd).pending()
+    if not todo:
+        print(dim("  Kein System ist für ein OS-Upgrade freigegeben (oder alle sind schon umgestellt)."))
+        pause()
+        return
+    names = [t["name"] for t, _ in todo]
+    raw = ask(f"Welche Systeme jetzt umstellen? (Komma, Enter = alle nacheinander: {', '.join(names)})", "",
+              required=False)
+    only = [x.strip() for x in raw.split(",") if x.strip()] or names
+    if any(x not in names for x in only):
+        print(red("  Nur freigegebene Systeme"))
+        pause()
+        return
+    _run_logged(ctx, "os-upgrade", lambda lg, rr, a, rp, u: OsUpgrade(u).run_window(only, manual=True),
+                confirm=f"OS-Upgrade jetzt für {', '.join(only)}? Die Sites sind dabei länger nicht erreichbar.")
 
 
 def repo_lines(cfg, repo):
@@ -1492,6 +1656,11 @@ def releases_menu(ctx):
         labs = [t["name"] for t in cfg.get("lab_systems", []) if t.get("enabled", True)]
         lines += [dim("Regeln: " + rules_text(cfg)),
                   dim("Labor-Systeme: " + (", ".join(labs) if labs else "keins – Menü 2 → l legt eins an"))]
+        from .osupgrade import overview as _upg
+        for r in _upg(cfg):
+            if r["status"] in ("test_ok", "test_fehler", "im_test", "neu", "freigegeben"):
+                col = {"test_ok": yellow, "test_fehler": red}.get(r["status"], dim)
+                lines.append(col(f"OS-Upgrade {r['from_label']} → {r['to_label']}: {r['status_text']} → u"))
         k = menu("Freigaben: Repo 1 (Test) → Repo 2 (Freigabe)", [
             ("1", "Freigeben", "Repo 1 → Repo 2"),
             ("2", "Labortest starten", "Neues auf den Labor-Systemen testen"),
@@ -1503,6 +1672,7 @@ def releases_menu(ctx):
             ("6", "Aufbewahrung", "wie viele Stände je Repo bleiben"),
             ("7", "Labortest-Einstellungen", "automatisch, Ausgangsstand, Rollback, Prüfungen"),
             ("8", "Ältere Stände und Verlauf", "alles, auch Ersetztes und Archiviertes"),
+            ("u", "OS-Upgrades", "neue Major-Version des Betriebssystems: Labortest, Freigabe je System"),
             ("x", "Export / Import", "Archiv mit signiertem Manifest"),
         ], info=lines, help=RELEASE_HELP)
         if k is None:
@@ -1527,6 +1697,8 @@ def releases_menu(ctx):
             from .cli import print_history
             print_history(cfg)
             pause()
+        elif k == "u":
+            os_upgrade_menu(ctx)
         elif k == "x":
             archive_dialog(ctx)
 

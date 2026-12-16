@@ -143,7 +143,8 @@ class Repo:
         used = {i.get("profile") for i in inventory().values()}
         if not used:
             return profs
-        return [p for p in profs if p["id"] in used]
+        # Ziel eines OS-Upgrades: wird gespiegelt, solange es Systeme mit dem alten OS gibt
+        return [p for p in profs if p["id"] in used or p.get("upgrade_from") in used]
 
     def profile(self, pid):
         return self.cfg["os_profiles"].get(pid)
@@ -171,7 +172,10 @@ class Repo:
 
     def package_names(self, p):
         names = set()
-        files = [PKG_DIR / f"{h}.txt" for h in self.hosts_of(p["id"])]
+        hosts = self.hosts_of(p["id"])
+        if p.get("upgrade_from"):          # Ziel eines OS-Upgrades: Pakete der Systeme mit dem alten OS
+            hosts += self.hosts_of(p["upgrade_from"])
+        files = [PKG_DIR / f"{h}.txt" for h in hosts]
         files.append(PKG_DIR / "import.txt")           # Uebernahme aus der Skript-Variante
         for f in files:
             if f.exists():
@@ -1112,6 +1116,10 @@ class Repo:
                 i = inv.get(s["name"]) or {}
                 if s.get("site") and i.get("profile") == p["id"]:
                     sites.append((s["name"], vbase(i.get("checkmk") or ""), i.get("edition")))
+                elif s.get("site") and p.get("upgrade_from") and i.get("profile") == p["upgrade_from"]:
+                    # Ziel eines OS-Upgrades: dieselbe Version wird nach dem Upgrade gebraucht
+                    sites.append((f"{s['name']} (nach dem OS-Upgrade)", vbase(i.get("checkmk") or ""),
+                                  i.get("edition")))
             for d in self.checkmk_files(p):
                 v, e = d["version"], d["edition"]
                 users = [n for n, sv, se in sites if sv == v and se == e]

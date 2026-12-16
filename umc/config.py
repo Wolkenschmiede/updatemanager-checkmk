@@ -148,6 +148,16 @@ DEFAULTS = {
                                          # Produktivstand (neueste Version in Repo 2) zuruecksetzen
         "rollback": True,                # technische Pruefung fehlgeschlagen -> zurueck auf den vorherigen Stand
         "web_check": True,               # Weboberflaeche der Site muss nach dem Update antworten
+        "os_upgrade": True,              # neue OS-Major-Versionen (Upgrade-Weg) automatisch auf EINEM Labor-System
+                                         # mit dem alten OS testen – es bleibt danach auf dem neuen OS
+    },
+    "os_upgrade": {
+        "enabled": True,                 # freigegebene OS-Major-Upgrades im Wartungsfenster einspielen
+        "min_minutes_left": 90,          # ein Upgrade nur beginnen, wenn das Fenster noch so lange offen ist
+        "max_per_window": 0,             # hoechstens so viele Systeme je Wartungsfenster (0 = ohne Grenze)
+        "reboot_timeout_min": 120,       # so lange nach dem Neustart auf das neue OS warten (Leapp: 2 Neustarts)
+        "downtime_min": 180,             # Downtime im Master waehrend eines Upgrades
+        "min_free_mb": 0,                # frei auf / (0 = Standard je Weg: apt/zypper 4000, Leapp 6000)
     },
     "web": {
         "listen": "127.0.0.1",           # 127.0.0.1 = nur lokal (Zugriff per SSH-Tunnel), 0.0.0.0 = im Netz

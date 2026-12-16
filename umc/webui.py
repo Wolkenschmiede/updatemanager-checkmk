@@ -135,7 +135,7 @@ _V_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 # Zeitlimit je Lauf (Minuten); danach wird der Lauf beendet
 JOB_TIMEOUT = {"check": 30, "inventory": 30, "refresh": 45, "notify-test": 5, "repo-sync": 720, "update-os": 720,
                "update-checkmk": 720, "maintenance": 720, "edition-switch": 720, "labtest": 600,
-               "repo-export": 600, "repo-import": 600, "checkmk-import": 60}
+               "repo-export": 600, "repo-import": 600, "checkmk-import": 60, "os-upgrade": 720}
 JOB_TIMEOUT_DEFAULT = 180
 
 # befehl: (titel, argumente, erlaubte optionen, veraendert etwas)
@@ -166,6 +166,7 @@ JOB_TYPES = {
     "checkmk-import": ("Checkmk-Paket aufnehmen", [], {"dry_run"}, True),
     "repo-export": ("Repo exportieren", [], set(), True),
     "repo-import": ("Repo importieren", [], {"dry_run"}, True),
+    "os-upgrade": ("OS-Upgrade", [], {"dry_run"}, True),          # Argumente baut _osupgrade_args
 }
 _V_COMMENT = re.compile(r"^[^\x00-\x1f\x7f]{0,300}$")
 _V_FPR = re.compile(r"^[0-9A-Fa-f ]{40,50}$")
@@ -347,6 +348,8 @@ class Jobs:
         if cmd in ("release", "revoke", "test-result", "auto-release", "labtest", "checkmk-import", "repo-export",
                    "repo-import"):
             return _release_args(cfg, body)
+        if cmd == "os-upgrade":
+            return _osupgrade_args(cfg, body)
         title, needs, opts, _ = JOB_TYPES[cmd]
         args = [cmd]
         for n in needs:
@@ -598,10 +601,13 @@ def _releases_open():
         d = data()
         n = sum(1 for e in d["checkmk"].values() if e.get("status") in ("neu", "test_ok", "test_fehler")
                 and e.get("in_test", True))
-        for lst in d["os"].values():
-            if lst:
+        from .osupgrade import hidden_target
+        cfg = config.load() or {}
+        for pid, lst in d["os"].items():
+            if lst and not (cfg and hidden_target(cfg, pid)):
                 newest = max(lst)
                 n += 1 if lst[newest].get("status") in ("neu", "test_ok", "test_fehler") else 0
+        n += sum(1 for e in d.get("upgrade", {}).values() if e.get("status") in ("neu", "test_ok", "test_fehler"))
         return n
     except Exception:
         return 0
@@ -791,7 +797,68 @@ def releases_view(cfg, busy=False):
         "profiles": [{"id": pid, "label": p.get("label", pid), "family": p["family"]}
                      for pid, p in cfg["os_profiles"].items()],
         "os_majors": (load_state().get("os_majors") or {}).get("systems") or {},
+        "os_upgrades": _upgrades(cfg), "os_upgrade": cfg.get("os_upgrade", {}),
     }
+
+
+def _upgrades(cfg):
+    try:
+        from .osupgrade import overview as upgrade_overview
+        return upgrade_overview(cfg)
+    except Exception as e:      # Anzeige darf die Seite nicht verhindern
+        return [{"key": "", "status": "fehler", "status_text": "Fehler", "text": str(e), "systems": [],
+                 "candidates": [], "labs": []}]
+
+
+def _osupgrade_args(cfg, body):
+    """OS-Upgrade-Aktionen: labtest, test-result, release, revoke, run. Liefert (titel, args, aufräumen)."""
+    from .osupgrade import entries as upgrade_entries
+    from .osupgrade import systems_on
+    act = body.get("action")
+    if act not in ("labtest", "test-result", "release", "revoke", "run"):
+        raise ValueError("Unbekannte Aktion")
+    comment = str(body.get("comment") or "").strip()
+    if not _V_COMMENT.match(comment):
+        raise ValueError("Kommentar: höchstens 300 Zeichen, keine Zeilenumbrüche")
+    args, title = ["os-upgrade", act], {"labtest": "Labortest OS-Upgrade", "test-result": "Testergebnis OS-Upgrade",
+                                        "release": "Freigabe OS-Upgrade", "revoke": "Freigabe zurückziehen OS-Upgrade",
+                                        "run": "OS-Upgrade jetzt"}[act]
+    only = [str(x) for x in (body.get("only") or [])]
+    if act != "run":
+        key = str(body.get("key") or "")
+        e = upgrade_entries().get(key)
+        if not e:
+            raise ValueError("Unbekannter Upgrade-Weg")
+        args.append(key)
+        title += f" {e.get('from_label')} → {e.get('to_label')}"
+        if act in ("release", "revoke") and only:
+            cands = set(systems_on(cfg, e["from"])) | set((e.get("systems") or {}))
+            bad = [x for x in only if x not in cands]
+            if bad:
+                raise ValueError(f"Nicht für dieses Upgrade: {', '.join(bad)}")
+        if act == "release" and body.get("none"):
+            args.append("--keine")
+        if act == "test-result":
+            args.append("ok" if body.get("ok") else "fehler")
+            if not comment:
+                raise ValueError("Bitte kurz beschreiben, was getestet wurde")
+        if act == "release" and body.get("untested"):
+            args.append("--ohne-test")
+            title += " (ohne Test)"
+    elif only:
+        known = config.all_names(cfg)
+        bad = [x for x in only if x not in known]
+        if bad:
+            raise ValueError(f"Unbekannte Systeme: {', '.join(bad)}")
+    if only:
+        args += ["--only", ",".join(only)]
+        title += " – " + ", ".join(only)
+    if comment:
+        args += ["--kommentar", comment]
+    if body.get("dry_run"):
+        args.append("--dry-run")
+        title += " (Testmodus)"
+    return title, args, []
 
 
 def apply_release_settings(cfg, data):
@@ -850,9 +917,16 @@ def apply_release_settings(cfg, data):
         if "max_age_days" in src:
             dst["max_age_days"] = num(src["max_age_days"], 0, 3650, "Höchstalter")
     lt = data.get("labtest") or {}
-    for k in ("auto", "checkmk", "os", "major", "rollback", "web_check"):
+    for k in ("auto", "checkmk", "os", "major", "rollback", "web_check", "os_upgrade"):
         if k in lt:
             cfg["labtest"][k] = bool(lt[k])
+    ou = data.get("os_upgrade") or {}
+    if "enabled" in ou:
+        cfg.setdefault("os_upgrade", {})["enabled"] = bool(ou["enabled"])
+    for k, lo, hi, label in (("min_minutes_left", 10, 720, "Mindest-Restzeit"), ("max_per_window", 0, 100,
+                                                                                   "Höchstzahl je Fenster")):
+        if k in ou:
+            cfg.setdefault("os_upgrade", {})[k] = num(ou[k], lo, hi, label)
     if "start" in lt:
         if lt["start"] not in ("labor", "produktiv"):
             raise ValueError("Ausgangsstand: labor oder produktiv")

@@ -558,7 +558,7 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(list(found), ["kunde_a"])
         self.assertEqual(found["kunde_a"]["latest"], "26.04")
         self.assertEqual(self.sent[0][0], "Neue OS-Major-Version verfügbar")
-        self.assertIn("Es wird **kein** Upgrade eingespielt", "\n".join(self.sent[0][2]))
+        self.assertIn("Es wird **nichts automatisch** eingespielt", "\n".join(self.sent[0][2]))
         notify.os_major_check(self.cfg, Log(echo=False))
         self.assertEqual(len(self.sent), 1)                      # nur einmal je System
         self.cfg["notify"]["os_latest"] = {"ubuntu": "28.04"}

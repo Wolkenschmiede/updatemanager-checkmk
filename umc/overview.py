@@ -58,6 +58,11 @@ def next_run_text(cfg):
         parts.append(f"{os_n} System(e) mit OS-Updates" if os_n else "keine offenen OS-Updates")
     if cfg["schedule"].get("checkmk_update", True) and cmk_n:
         parts.append(f"Checkmk-Update für {cmk_n} Site(s)")
+    if cfg.get("os_upgrade", {}).get("enabled", True):
+        from .osupgrade import pending_count
+        n = pending_count(cfg)
+        if n:
+            parts.append(f"OS-Upgrade für {n} System(e)")
     return " · ".join(parts)
 
 
@@ -100,9 +105,10 @@ def todo(cfg):
         mode = _stream_state(cfg, "checkmk", e, has_cmk_lab)
         name = f"Checkmk {e['version']}" + (" (Major)" if e.get("major") else "")
         _todo_entry(add, name, e, mode, has_cmk_lab)
+    from .osupgrade import hidden_target, entries as upgrades, text as upgrade_text
     for pid, lst in sorted(d["os"].items()):
         p = cfg["os_profiles"].get(pid)
-        if not p or not lst:
+        if not p or not lst or hidden_target(cfg, pid):
             continue
         newest = max(lst)
         e = lst[newest]
@@ -129,7 +135,26 @@ def todo(cfg):
         if bad and h in {c["name"] for c in cfg["customers"]} | {cfg["master"].get("name")}:
             add("bad", f"{h}: letzter Lauf mit Fehler", (rec[bad[0]].get("msg") or "")[:120], "2",
                 f"#/systems/{h}")
+    for e in sorted(upgrades().values(), key=lambda x: x.get("key", "")):
+        name = f"OS-Upgrade {e.get('from_label')} → {e.get('to_label')}"
+        s_ = e.get("status")
+        if s_ == "test_ok":
+            add("warn", f"{name} prüfen und freigeben", upgrade_text(cfg, e), "f → u", "#/releases/osupgrade")
+        elif s_ == "test_fehler":
+            add("bad", f"{name}: technische Prüfung im Labor fehlgeschlagen", upgrade_text(cfg, e)[:160],
+                "f → u", "#/releases/osupgrade")
+        elif s_ == "im_test":
+            add("info", f"{name}: Labortest läuft", "", "f → u", "#/releases/osupgrade")
+        elif s_ == "neu":
+            add("info", f"{name}: {upgrade_text(cfg, e)}", "", "f → u", "#/releases/osupgrade")
+        bad = [n for n, x in (e.get("systems") or {}).items() if x.get("status") == "fehler"]
+        if bad:
+            add("bad", f"{name} fehlgeschlagen: {', '.join(bad)}",
+                ((e["systems"][bad[0]].get("msg") or "")[:160]), "f → u", "#/releases/osupgrade")
     om = (st.get("os_majors") or {}).get("systems") or {}
+    covered = {n for e in upgrades().values() if e.get("status") != "nicht_moeglich"
+               for n, i in st.get("inventory", {}).items() if i.get("profile") == e.get("from")}
+    om = {n: f for n, f in om.items() if n not in covered}
     if om:
         add("info", f"Neue OS-Major-Version für {len(om)} System(e)",
             ", ".join(f"{n}: {f['current']} -> {f['latest']}" for n, f in sorted(om.items())) +
@@ -204,6 +229,13 @@ def repo_listing(cfg, repo, current=None):
         label = p.get("label", pid)
         if cur1:
             e = lst.get(cur1) or {"status": "neu", "snapshot": cur1}
+            if p.get("upgrade_from") and not p.get("upgrade_released"):
+                src = (cfg["os_profiles"].get(p["upgrade_from"]) or {}).get("label", p["upgrade_from"])
+                r1.append({"kind": "os", "name": label, "profile": pid, "snapshot": cur1, "status": "upgrade",
+                           "both": False, "text": f"Stand {fmt_snapshot(cur1)} · Ziel des OS-Upgrades von {src}",
+                           "note": "wird mit dem Labortest des OS-Upgrades geprüft und mit dessen Freigabe nach "
+                                   "Repo 2 übernommen (Freigaben → OS-Upgrades, Menü f → u)"})
+                continue
             r1.append({"kind": "os", "name": label, "profile": pid, "snapshot": cur1, "status": e.get("status"),
                        "both": cur1 == cur2, "text": f"Stand {fmt_snapshot(cur1)} · {_status_sentence(e)}",
                        "note": ". ".join(x for x in (summary_text(e),

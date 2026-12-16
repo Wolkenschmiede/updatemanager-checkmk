@@ -10,6 +10,7 @@ from .common import expand, load_state, now, update_state, vbase, vparse, window
 TITLES = {
     "maintenance": "Wartungslauf", "update-os": "OS-Update", "update-checkmk": "Checkmk-Update",
     "repo-sync": "Repo-Aktualisierung", "edition": "Editionswechsel", "test": "Testnachricht",
+    "os-upgrade": "OS-Upgrade",
 }
 LOCAL_CHECK_PATH = "/usr/lib/check_mk_agent/local/updatemanager_checkmk"
 LOCAL_CHECK_SCRIPT = "#!/bin/sh\n# updatemanager-checkmk: Status als Checkmk-Services\nexec /usr/local/bin/updatemanager-checkmk checkmk-localcheck\n"
@@ -188,10 +189,15 @@ def announce_new(cfg, log, repo, dry_run=False):
                      + next_step(cfg, "checkmk", e, rel.lab_checkmk_possible()))
     if cmk:
         lines.append("Änderungen (Werks): https://checkmk.com/werks")
+    from .osupgrade import hidden_target
     for pid, snap in repo.new_os:
         p = repo.profile(pid) or {}
         e = d["os"].get(pid, {}).get(snap)
         if not e:
+            continue
+        if hidden_target(cfg, pid):         # Ziel eines OS-Upgrades: eigene Meldung beim Labortest
+            lines.append(f"🆕 **{p.get('label', pid)}** (Ziel eines OS-Upgrades) – Stand {fmt_snapshot(snap)} "
+                         "in Repo 1, Labortest des Upgrades folgt")
             continue
         users = sorted(n for n, i in inv.items() if i.get("profile") == pid and n in prod)
         lines.append(f"🆕 **{p.get('label', pid)}** – Stand {fmt_snapshot(snap)}: "
@@ -226,8 +232,11 @@ def remind_waiting(cfg, log, repo, dry_run=False):
         if e["edition"] == cfg["checkmk"]["edition"] and e.get("in_test", True):
             todo.append(("checkmk", k, e, rel.lab_checkmk_possible(), f"Checkmk {e['version']}"))
     from .keys import TEST
+    from .osupgrade import hidden_target
     for pid, lst in d["os"].items():
         p = repo.profile(pid)
+        if hidden_target(cfg, pid):
+            continue
         cur = repo.current_snapshot(p, TEST) if p else None
         if cur in lst:
             todo.append((pid, cur, lst[cur], rel.has_lab(pid), f"{(p or {}).get('label', pid)} – Stand {cur}"))
@@ -286,9 +295,15 @@ def os_major_check(cfg, log, dry_run=False):
     if fresh and cfg["notify"].get("os_major", True) and nt.enabled:
         lines = [f"{'🆕 ' if n in fresh else ''}**{n}**: {f['label']} → {f['os_id']} {f['latest']}"
                  for n, f in sorted(found.items())]
-        lines.append("Es wird **kein** Upgrade eingespielt. Vor einem Upgrade prüfen, ob Checkmk die neue Version "
-                     "unterstützt (Pakete im Repo?). Nach dem Upgrade erkennt der Update-Manager das neue "
-                     "Betriebssystem beim nächsten Repo-Sync automatisch.")
+        from .osupgrade import entries as _upg
+        prof = {n: (inv.get(n) or {}).get("profile") for n in found}
+        ways = {e["from"]: e for e in _upg().values()}
+        lines.append("Es wird **nichts automatisch** eingespielt: Der Update-Manager spiegelt das neue Betriebssystem "
+                     "und testet das Upgrade auf einem Labor-System mit dem alten OS. Auf Kunden und Master kommt es "
+                     "erst nach deiner Freigabe (Menü f → u) – im Wartungsfenster nacheinander, der Master zuletzt.")
+        for src, e in sorted(ways.items()):
+            if e.get("reason") and src in prof.values():
+                lines.append(f"{e['from_label']}: {e['reason']}")
         sent, err = nt.send("Neue OS-Major-Version verfügbar", "warn", lines,
                             [("Systeme", str(len(found)))])
         if not sent:
@@ -380,9 +395,13 @@ def localcheck_lines(cfg):
     # --- neue OS-Major-Versionen (nur Info)
     om = (st.get("os_majors") or {}).get("systems") or {}
     if om:
+        from .osupgrade import pending_count
+        pc = pending_count(cfg)
         out.append(_svc(0, "Updatemanager OS-Versionen", f"Neue OS-Major-Version verfügbar für {len(om)} System(e): "
                         + ", ".join(f"{n} ({f['current']} -> {f['latest']})" for n, f in sorted(om.items()))
-                        + " – kein automatisches Upgrade", f"os_major={len(om)}"))
+                        + (f" – OS-Upgrade freigegeben für {pc} System(e), im nächsten Wartungsfenster" if pc
+                           else " – Upgrade nur nach Labortest und Freigabe (Menü f → u)"),
+                        f"os_major={len(om)}|os_upgrade_pending={pc}"))
     else:
         out.append(_svc(0, "Updatemanager OS-Versionen", "Alle Systeme auf der neuesten OS-Major-Version", "os_major=0"))
     # --- Wartungsfenster (Info)

@@ -6,6 +6,7 @@
 #  eingerichtet wurden. Danach ist das System wieder so wie vorher:
 #    - ursprüngliche Paketquellen zurück, Repo-Schlüssel entfernt
 #    - Service-Benutzer (Standard: svc-update) samt Home und sudo-Regel entfernt
+#    - Hilfsprogramm für OS-Upgrades (/usr/local/sbin/updatemanager-osupgrade) entfernt
 #    - automatische Updates wieder eingeschaltet
 #    - Zeitquelle (timesyncd) wieder auf Standard
 #  Checkmk und die Sites bleiben unverändert.
@@ -63,7 +64,7 @@ esac
 [ -d "$BK" ] && rmdir "$BK" 2>/dev/null
 
 echo ">>> 2/5 sudo-Regel und Service-Benutzer '$SVC_USER'"
-rm -f /etc/sudoers.d/updatemanager-checkmk
+rm -f /etc/sudoers.d/updatemanager-checkmk /usr/local/sbin/updatemanager-osupgrade
 if id "$SVC_USER" >/dev/null 2>&1; then
   pkill -u "$SVC_USER" 2>/dev/null; sleep 1; pkill -9 -u "$SVC_USER" 2>/dev/null
   userdel -r "$SVC_USER" 2>/dev/null || userdel "$SVC_USER"

@@ -401,7 +401,7 @@ function todoPanel(ov) {
     items.length ? h("ul", { class: "list" }, items.map(i => h("li", {},
       h("span", { class: `sym ${i.level === "warn" ? "amber" : i.level}`, text: sym[i.level] }),
       h("div", { class: "grow" }, h("div", { text: i.text }), i.hint ? h("div", { class: "small mute", text: i.hint }) : null),
-      i.web ? h("a", { class: "btn sm", href: i.web, text: i.web === "#/releases" ? "Zu den Freigaben" : "Ansehen" }) : null)))
+      i.web ? h("a", { class: "btn sm", href: i.web, text: i.web === "#/releases/osupgrade" ? "Zum OS-Upgrade" : i.web === "#/releases" ? "Zu den Freigaben" : "Ansehen" }) : null)))
       : h("div", { class: "empty", text: "Nichts zu tun – alles läuft automatisch." }));
 }
 function setupPanel(ov) {
@@ -1007,6 +1007,9 @@ function rulesPanel(v) {
     return { id: p.id, label: p.label, m: modeSel(o.mode || "", true), w: num(o.wait_days ?? rel.os.wait_days, 0, 60), l: ohne(o.ohne_labor || rel.os.ohne_labor) };
   });
   const lt = Object.fromEntries(["auto", "checkmk", "os", "major", "rollback", "web_check"].map(k => [k, chk(r.labtest[k])]));
+  lt.os_upgrade = chk(r.labtest.os_upgrade !== false);
+  const ou = v.os_upgrade || {};
+  const up = { enabled: chk(ou.enabled !== false), min: num(ou.min_minutes_left ?? 90, 10, 720), max: num(ou.max_per_window ?? 0, 0, 100) };
   lt.start = chk(r.labtest.start === "produktiv");
   const nt = { new_versions: chk(r.notify.new_versions), test_results: chk(r.notify.test_results), os_major: chk(r.notify.os_major),
     remind_days: num(r.notify.remind_days, 0, 60) };
@@ -1022,6 +1025,7 @@ function rulesPanel(v) {
         os: { mode: f.os.value, wait_days: f.osw.value, ohne_labor: f.osl.value }, os_profile },
       retention: Object.fromEntries(Object.entries(ret).map(([k, x]) => [k, { checkmk_versions: x.c.value, os_snapshots: x.o.value, max_age_days: x.a.value }])),
       labtest: Object.fromEntries(Object.entries(lt).map(([k, el]) => [k, k === "start" ? (el.checked ? "produktiv" : "labor") : el.checked])),
+      os_upgrade: { enabled: up.enabled.checked, min_minutes_left: up.min.value, max_per_window: up.max.value },
       notify: { new_versions: nt.new_versions.checked, test_results: nt.test_results.checked, os_major: nt.os_major.checked,
         remind_days: nt.remind_days.value,
         os_latest: Object.fromEntries(latest.value.split(",").map(x => x.trim()).filter(Boolean).map(x => x.split("=").map(y => y.trim()))) },
@@ -1050,11 +1054,16 @@ function rulesPanel(v) {
         ck(lt.os, "OS-Stände testen"),
         ck(lt.start, "Labor-Site vor jedem Test auf den Produktivstand zurücksetzen", "aus = ab dem im Labor installierten Stand; die getestete Version bleibt installiert"),
         ck(lt.rollback, "Technische Prüfung fehlgeschlagen: zurück auf den Stand vor dem Update"),
-        ck(lt.web_check, "Weboberfläche der Site prüfen")),
+        ck(lt.web_check, "Weboberfläche der Site prüfen"),
+        ck(lt.os_upgrade, "Neue OS-Major-Version (OS-Upgrade) auf einem Labor-System mit dem alten OS testen", "es bleibt danach auf dem neuen OS")),
+      h("div", { class: "group-title", text: "OS-Upgrades im Wartungsfenster (nur freigegebene Systeme)" }),
+      ck(up.enabled, "Freigegebene OS-Upgrades im Wartungsfenster einspielen", "nacheinander, der Master zuletzt, beim ersten Fehler ist Schluss"),
+      h("div", { class: "form-grid" }, field("Nur beginnen, wenn noch so viele Minuten im Fenster sind", up.min),
+        field("Höchstens so viele Systeme je Fenster", up.max, "0 = ohne Grenze")),
       h("div", { class: "group-title", text: "Teams-Meldungen (sofort, unabhängig von „nur bei Problemen“)" }),
       h("div", { class: "stack" },
         ck(nt.new_versions, "Neue Versionen und Stände in Repo 1"), ck(nt.test_results, "Ergebnis jedes Labortests"),
-        ck(nt.os_major, "Neue OS-Major-Version für ein System (kein Upgrade, nur Hinweis)")),
+        ck(nt.os_major, "Neue OS-Major-Version für ein System", "eingespielt wird erst nach Labortest und deiner Freigabe")),
       h("div", { class: "form-grid" }, field("Erinnern, wenn eine Freigabe so viele Tage wartet", nt.remind_days, "0 = nie"),
         h("div", { class: "wide" }, field("Neueste OS-Major-Versionen", latest, "Grundlage für den Hinweis, z. B. ubuntu=26.04, debian=13"))),
       h("div", { class: "group-title", text: "Aufbewahrung" }),
@@ -1066,7 +1075,7 @@ function rulesPanel(v) {
       h("div", { class: "form-foot" }, msg, h("button", { class: "btn primary", text: "Speichern", onclick: save }))));
 }
 
-const RTABS = [["repos", "Repo 1 & Repo 2"], ["labor", "Labor"], ["archiv", "Export & Import"], ["regeln", "Regeln"]];
+const RTABS = [["repos", "Repo 1 & Repo 2"], ["labor", "Labor"], ["osupgrade", "OS-Upgrades"], ["archiv", "Export & Import"], ["regeln", "Regeln"]];
 function findEntry(v, it) {
   if (it.kind === "checkmk") return v.checkmk.find(x => x.version === it.version && x.edition === it.edition);
   const o = v.os.find(x => x.id === it.profile);
@@ -1084,7 +1093,8 @@ function repoItem(v, it, where) {
   const e = findEntry(v, it);
   const stream = isC ? "checkmk" : "os", pid = isC ? null : it.profile;
   const acts = [];
-  const open = ["neu", "im_test", "test_ok", "test_fehler"].includes(e && e.status);
+  const open = ["neu", "im_test", "test_ok", "test_fehler"].includes(e && e.status) && it.status !== "upgrade";
+  if (it.status === "upgrade") acts.push(h("a", { class: "btn sm", href: "#/releases/osupgrade", text: "Zum OS-Upgrade" }));
   if (e && where === 1 && open) {
     acts.push(h("button", { class: `btn sm ${e.status === "test_ok" ? "primary" : ""}`, text: "Freigeben", onclick: () => releaseDialog(stream, e, pid) }));
     if (e.status !== "im_test") {
@@ -1146,6 +1156,80 @@ function labPanelFor(v) {
     v.tests.length ? h("div", { class: "panel-body" }, h("div", { class: "cell-k", text: "Letzte Labortests" }),
       h("ul", { class: "list" }, v.tests.map(t => h("li", {}, h("span", { class: `tag ${t.ok ? "ok" : "bad"}`, text: t.ok ? "OK" : "Fehler" }),
         h("div", { class: "grow" }, h("div", { text: t.what }), h("div", { class: "small mute", text: `${fmtTime(t.time, true)} · ${t.by}` })))))) : null);
+}
+const UP_TAG = { test_ok: "amber", test_fehler: "bad", freigegeben: "ok", im_test: "", neu: "", nicht_moeglich: "", zurueckgezogen: "" };
+function osUpgradePanel(v) {
+  const rows = v.os_upgrades || [];
+  const cfg = v.os_upgrade || {};
+  const head = h("div", { class: "panel-head" }, h("div", {}, h("h2", { text: "OS-Upgrades – neue Major-Version des Betriebssystems" }),
+    h("p", { text: "Wie bei Checkmk: Das neue OS wird gespiegelt (Repo 1), auf einem Labor-System mit dem alten OS getestet (es bleibt danach auf dem neuen OS), von dir geprüft und freigegeben. Im Wartungsfenster kommen die freigegebenen Systeme nacheinander dran, der Master zuletzt. Ein OS-Upgrade lässt sich nicht zurückdrehen – vorher Snapshot der VM." })),
+    h("div", { class: "actions" }, h("button", { class: "btn sm", text: "Freigegebene jetzt ausführen", onclick: () => osUpgradeNow(rows) })));
+  if (!rows.length) return h("div", { class: "panel" }, head, h("div", { class: "empty", text: "Kein Upgrade-Weg. Er entsteht beim Repo-Sync, sobald es für ein System eine neue Major-Version gibt (Tabelle unter Regeln → Meldungen)." }));
+  const card = r => {
+    const can = r.status !== "nicht_moeglich";
+    const tested = r.status === "test_ok" || (r.status === "freigegeben" && r.test && r.test.ok);
+    const open = (r.systems || []).filter(x => x.status === "freigegeben").map(x => x.name);
+    return h("div", { class: "panel-body stack" },
+      h("div", { class: "uprow" }, h("h3", { text: `${r.from_label} → ${r.to_label}` }), h("span", { class: `tag ${UP_TAG[r.status] || ""}`, text: r.status_text })),
+      h("p", { text: r.text }),
+      h("div", { class: "small mute", text: `Weg: ${r.method} · Labor mit dem alten OS: ${(r.labs || []).join(", ") || "keins"}` + (r.snapshot ? ` · Stand des Ziel-OS: ${r.snapshot}` : "") }),
+      Object.keys(r.checkmk || {}).length ? h("div", { class: "small mute", text: "Checkmk fürs neue OS: " + Object.entries(r.checkmk).map(([k, s]) => `${k} ${s === "ok" ? "✓" : "fehlt"}`).join(", ") }) : null,
+      r.test ? h("details", { class: "pkgs" }, h("summary", { text: `${r.test.by === "labortest" ? "Technische Prüfung" : "Test"} ${r.test.ok ? "bestanden" : "fehlgeschlagen"}${(r.test.systems || []).length ? " auf " + r.test.systems.join(", ") : ""} · ${fmtTime(r.test.time, true)} – Details` }),
+        h("div", { class: "keybox" }, (r.test.comment || "–").split("; ").map(x => h("div", { text: x })), r.test.log ? h("div", { class: "mute", text: `Log: ${r.test.log}` }) : null)) : null,
+      (r.systems || []).length ? h("ul", { class: "list" }, r.systems.map(x => h("li", {},
+        h("span", { class: `tag ${x.status === "fertig" ? "ok" : x.status === "fehler" ? "bad" : x.status === "freigegeben" ? "amber" : ""}`, text: x.text }),
+        h("div", { class: "grow" }, h("b", { text: x.name }), x.msg ? h("div", { class: "small mute", text: x.msg }) : null)))) : null,
+      can ? h("div", { class: "actions" },
+        h("button", { class: "btn sm", text: "Labortest starten", disabled: !(r.labs || []).length, onclick: () => startJob({ cmd: "os-upgrade", action: "labtest", key: r.key },
+          `Labortest ${r.from_label} → ${r.to_label}: ${(r.labs || [])[0]} wird umgestellt und bleibt danach auf ${r.to_label}. Starten?`) }),
+        h("button", { class: "btn sm", text: "Testergebnis eintragen", onclick: () => osUpgradeResult(r) }),
+        h("button", { class: `btn sm ${tested ? "primary" : ""}`, text: "Freigeben …", onclick: () => osUpgradeRelease(r, tested) }),
+        open.length ? h("button", { class: "btn sm", text: "Zurückziehen …", onclick: () => osUpgradeRevoke(r, open) }) : null) : null);
+  };
+  const settings = h("div", { class: "panel-body small mute" },
+    `Im Wartungsfenster: ${cfg.enabled === false ? "aus" : "an"} · nur beginnen, wenn noch ${cfg.min_minutes_left || 90} min im Fenster sind · ` +
+    `höchstens ${cfg.max_per_window ? cfg.max_per_window : "beliebig viele"} System(e) je Fenster · automatischer Labortest: ${v.rules && v.rules.labtest && v.rules.labtest.os_upgrade === false ? "aus" : "an"} (Regeln → Labortest)`);
+  return h("div", { class: "panel" }, head, ...rows.map(card), settings);
+}
+async function osUpgradeResult(r) {
+  const ok = h("select", {}, h("option", { value: "1", text: "bestanden" }), h("option", { value: "0", text: "fehlgeschlagen" }));
+  const c = h("input", { placeholder: "z. B. Site, Agenten, Benachrichtigungen geprüft" });
+  const go = await dialog({ title: `Testergebnis ${r.from_label} → ${r.to_label}`, ok: "Eintragen",
+    body: h("div", { class: "stack" }, field("Ergebnis", ok), field("Was wurde geprüft?", c)),
+    onOk: () => { if (!c.value.trim()) throw new Error("Bitte kurz beschreiben, was getestet wurde."); } });
+  if (go) startJob({ cmd: "os-upgrade", action: "test-result", key: r.key, ok: ok.value === "1", comment: c.value.trim() });
+}
+async function osUpgradeRelease(r, tested) {
+  const boxes = (r.candidates || []).map(n => ({ n, el: h("input", { type: "checkbox", checked: true }) }));
+  const untested = h("input", { type: "checkbox" });
+  const c = h("input", { placeholder: "optional" });
+  const go = await dialog({ title: `Freigabe ${r.from_label} → ${r.to_label}`, ok: "Freigeben", danger: !tested,
+    body: h("div", { class: "stack" },
+      h("p", { text: "Das neue OS kommt nach Repo 2. Die ausgewählten Systeme werden im nächsten Wartungsfenster nacheinander umgestellt, der Master zuletzt. Ein OS-Upgrade lässt sich nicht zurückdrehen – vorher Snapshot/Backup der VMs." }),
+      boxes.length ? h("div", { class: "stack" }, boxes.map(b => h("label", { class: "check" }, b.el, h("span", { text: b.n }))))
+        : h("p", { class: "small mute", text: `Kein Kunde und kein Master läuft auf ${r.from_label}.` }),
+      tested ? null : h("label", { class: "check" }, untested, h("span", {}, h("b", { text: "Ohne bestandenen Labortest freigeben" }), h("small", { text: r.status === "test_fehler" ? "Der letzte Test ist fehlgeschlagen." : "Es gibt noch keinen bestandenen Labortest." }))),
+      field("Kommentar", c)),
+    onOk: () => { if (!tested && !untested.checked) throw new Error("Ohne bestandenen Labortest nur mit Haken freigeben."); } });
+  if (!go) return;
+  const only = boxes.filter(b => b.el.checked).map(b => b.n);
+  startJob({ cmd: "os-upgrade", action: "release", key: r.key, only, none: !only.length, untested: !tested, comment: c.value.trim() });
+}
+async function osUpgradeRevoke(r, open) {
+  const boxes = open.map(n => ({ n, el: h("input", { type: "checkbox", checked: true }) }));
+  const go = await dialog({ title: "Freigabe zurückziehen", ok: "Zurückziehen", danger: true,
+    body: h("div", { class: "stack" }, h("p", { text: "Diese Systeme werden nicht umgestellt. Bereits umgestellte bleiben auf dem neuen OS." }),
+      boxes.map(b => h("label", { class: "check" }, b.el, h("span", { text: b.n })))) });
+  if (go) startJob({ cmd: "os-upgrade", action: "revoke", key: r.key, only: boxes.filter(b => b.el.checked).map(b => b.n) });
+}
+async function osUpgradeNow(rows) {
+  const names = rows.flatMap(r => (r.systems || []).filter(x => x.status === "freigegeben").map(x => x.name));
+  if (!names.length) { toast("Kein System ist für ein OS-Upgrade freigegeben.", "bad"); return; }
+  const boxes = names.map(n => ({ n, el: h("input", { type: "checkbox", checked: true }) }));
+  const go = await dialog({ title: "OS-Upgrade jetzt", ok: "Jetzt umstellen", danger: true,
+    body: h("div", { class: "stack" }, h("p", { text: "Statt im Wartungsfenster: nacheinander, der Master zuletzt. Die Sites sind dabei länger nicht erreichbar." }),
+      boxes.map(b => h("label", { class: "check" }, b.el, h("span", { text: b.n })))) });
+  if (go) startJob({ cmd: "os-upgrade", action: "run", only: boxes.filter(b => b.el.checked).map(b => b.n) });
 }
 async function labResetDialog(labs) {
   const sel = labs.filter(l => l.site && l.enabled);
@@ -1215,9 +1299,10 @@ async function pageReleases(tab) {
   const banners = [];
   if (v.busy) banners.push(h("div", { class: "banner amber", text: "Gerade läuft ein Vorgang – angezeigt wird der zuletzt gemerkte Stand." }));
   const om = Object.entries(v.os_majors || {});
-  if (om.length && tab === "repos") banners.push(h("div", { class: "banner" }, h("div", {}, h("b", { text: "Neue OS-Major-Version verfügbar (kein automatisches Upgrade): " }),
-    om.map(([n, f]) => `${n}: ${f.label} → ${f.latest}`).join(" · "))));
+  if (om.length && tab === "repos") banners.push(h("div", { class: "banner" }, h("div", {}, h("b", { text: "Neue OS-Major-Version verfügbar: " }),
+    om.map(([n, f]) => `${n}: ${f.label} → ${f.latest}`).join(" · "), " – ", h("a", { href: "#/releases/osupgrade", text: "OS-Upgrades" }))));
   const body = tab === "labor" ? [labPanelFor(v)]
+    : tab === "osupgrade" ? [osUpgradePanel(v)]
     : tab === "archiv" ? [exportPanelFor(v)]
     : tab === "regeln" ? [presetPanel(v), rulesPanel(v)]
     : repoPanels(v, ov);
