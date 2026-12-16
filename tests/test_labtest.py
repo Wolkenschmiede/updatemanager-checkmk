@@ -349,6 +349,20 @@ class CheckmkLabTest(unittest.TestCase):
             self.assertFalse(LabTest(upd2).checkmk("2.5.0p2"))
         self.assertEqual(upd2.ver["labor1"], "2.5.0p2")
 
+    def test_repo1_listing_shows_version_installed_in_lab(self):
+        from umc.overview import repo_listing
+        add_cmk("2.5.0p2", "test_ok", test={"ok": True, "time": iso(0), "by": "labortest"})
+        inv("labor1", "2.5.0p2")
+
+        class R:
+            def published_checkmk_files(self, p, kind):
+                v = "2.5.0p2" if kind == TEST else "2.5.0p1"
+                return [Path(f"check-mk-community-{v}_0.noble_amd64.deb")]
+        r1 = repo_listing(self.cfg, R(), current={})["repo1"]
+        self.assertEqual(r1[0]["version"], "2.5.0p2")
+        self.assertIn("technische Prüfung bestanden", r1[0]["text"])
+        self.assertIn("im Labor installiert (labor1)", r1[0]["text"])
+
     def test_manual_reset(self):
         upd = FakeUpd(self.cfg, {"labor1": "2.5.0p3"})
         backs = []

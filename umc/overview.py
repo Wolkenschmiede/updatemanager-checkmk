@@ -163,6 +163,7 @@ def repo_listing(cfg, repo, current=None):
                     pub[kind].add((m[1], m[2]))
     r1, r2 = [], []
     has_cmk_lab = lab_checkmk(cfg)
+    labs = {t["name"] for t in cfg.get("lab_systems", [])}
     for e in sorted(d["checkmk"].values(), key=lambda x: (x["edition"] != ed, [-v for v in vparse(x["version"]) or (0,)])):
         k = (e["edition"], e["version"])
         in1, in2 = k in pub[TEST], k in pub[PROD]
@@ -174,8 +175,10 @@ def repo_listing(cfg, repo, current=None):
         base = {"kind": "checkmk", "name": name, "version": e["version"], "edition": e["edition"],
                 "major": bool(e.get("major")), "status": e.get("status"), "both": in1 and in2}
         if in1:
-            r1.append(dict(base, text=_status_sentence(e), note=next_step(cfg, "checkmk", e, has_cmk_lab)
-                           if e.get("status") in OPEN else ""))
+            in_lab = [u for u in users if u in labs]
+            r1.append(dict(base, text=_status_sentence(e) + (f" · im Labor installiert ({', '.join(in_lab)})"
+                                                             if in_lab else ""),
+                           note=next_step(cfg, "checkmk", e, has_cmk_lab) if e.get("status") in OPEN else ""))
         if in2:
             rel = e.get("release") or {}
             r2.append(dict(base, text=_released_text(rel),
